@@ -10,6 +10,7 @@ import '../models/category.dart';
 import '../models/chef_note.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/recipe.dart';
+import '../models/recipe_book.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
 
@@ -282,6 +283,26 @@ class GoogleDriveSyncService {
       return deletedAt != null && !note.updatedAt.isAfter(deletedAt);
     });
 
+    // 2.5. Книги / Кухни (Last-Write-Wins по updatedAt + проверка tombstones)
+    final bookTombstones = mergedDeleted['books'] ?? const {};
+    final mergedBooksMap = <String, RecipeBook>{};
+    for (final b in local.books) {
+      mergedBooksMap[b.id] = b;
+    }
+    for (final b in remote.books) {
+      final existing = mergedBooksMap[b.id];
+      if (existing == null || b.updatedAt.isAfter(existing.updatedAt)) {
+        mergedBooksMap[b.id] = b;
+      }
+    }
+    mergedBooksMap.removeWhere((id, book) {
+      if (book.isSystem) return false;
+      final deletedIso = bookTombstones[id];
+      if (deletedIso == null) return false;
+      final deletedAt = DateTime.tryParse(deletedIso)?.toUtc();
+      return deletedAt != null && !book.updatedAt.isAfter(deletedAt);
+    });
+
     // 3. Категории, Теги, Список покупок, Календарь
     final mergedCategories = _mergeById<Category>(
       local: local.categories,
@@ -320,6 +341,7 @@ class GoogleDriveSyncService {
       exportedAt: DateTime.now().toUtc(),
       appVersion: local.appVersion,
       recipes: mergedRecipesMap.values.toList(),
+      books: mergedBooksMap.values.toList(),
       categories: mergedCategories,
       tags: mergedTags,
       shoppingItems: mergedShopping,

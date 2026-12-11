@@ -7,6 +7,7 @@ import '../l10n/app_strings.dart';
 import '../models/shopping_item.dart';
 import '../providers/app_provider.dart';
 import '../services/ingredient_parser.dart';
+import '../services/unit_converter_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
 
@@ -240,7 +241,9 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> {
             item.unit,
             localeCode: s.localeCode,
           )
-        : (item.unit == 'по вкусу' ? (s.isEn ? 'to taste' : 'по вкусу') : '');
+        : ((item.unit == 'по вкусу' || item.unit.toLowerCase() == 'to taste')
+            ? (s.isEn ? 'to taste' : 'по вкусу')
+            : '');
 
     return Dismissible(
       key: ValueKey(item.id),
@@ -348,10 +351,14 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> {
     final text = _quickAddCtrl.text.trim();
     if (text.isEmpty) return;
     final parsed = IngredientParser.parseLine(text);
+    final localizedUnit = UnitConverterService.localizeUnit(
+      parsed.unit,
+      provider.settings.localeCode,
+    );
     await provider.addShoppingItem(
       name: parsed.name,
       amount: parsed.amount,
-      unit: parsed.unit,
+      unit: localizedUnit,
     );
     _quickAddCtrl.clear();
   }
@@ -365,7 +372,9 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> {
     final amtCtrl = TextEditingController(
       text: item.amount > 0 ? ChefFormatters.formatNumber(item.amount) : '',
     );
-    final unitCtrl = TextEditingController(text: item.unit);
+    final unitCtrl = TextEditingController(
+      text: UnitConverterService.localizeUnit(item.unit, s.localeCode),
+    );
 
     final ok = await showDialog<bool>(
       context: context,

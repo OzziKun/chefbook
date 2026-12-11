@@ -26,6 +26,11 @@ abstract final class ChefIconMapper {
     'kitchen': Icons.kitchen_rounded,
     'outdoor_grill': Icons.outdoor_grill_rounded,
     'tapas': Icons.tapas_rounded,
+    'home': Icons.home_rounded,
+    'storefront': Icons.storefront_rounded,
+    'local_fire_department': Icons.local_fire_department_rounded,
+    'room_service': Icons.room_service_rounded,
+    'menu_book': Icons.menu_book_rounded,
   };
 
   static IconData fromName(String? name) {

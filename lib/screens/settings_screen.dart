@@ -276,6 +276,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
+                      const SizedBox(height: 16),
+                      Text(
+                        s.homeFeedSettingTitle,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        s.homeFeedSettingSubtitle,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<HomeFeedMode>(
+                          segments: [
+                            ButtonSegment(
+                              value: HomeFeedMode.favorites,
+                              icon: const Icon(Icons.favorite_rounded, size: 15),
+                              label: Text(s.homeFeedFavorites),
+                            ),
+                            ButtonSegment(
+                              value: HomeFeedMode.allActive,
+                              label: Text(s.homeFeedAllActive),
+                            ),
+                            ButtonSegment(
+                              value: HomeFeedMode.recent,
+                              label: Text(s.homeFeedRecent),
+                            ),
+                          ],
+                          selected: {settings.homeFeedMode},
+                          onSelectionChanged: (set) {
+                            provider.setHomeFeedMode(set.first);
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ),

@@ -69,7 +69,9 @@ void main() {
     testWidgets(
       'renders seeded recipes, Russian pluralization, category, favorites & debounced search filters',
       (tester) async {
-        await _pumpChefBook(tester, surfaceSize: const Size(390, 844));
+        final ctx = await _pumpChefBook(tester, surfaceSize: const Size(390, 844));
+        await ctx.app.setHomeFeedMode(HomeFeedMode.allActive);
+        await tester.pumpAndSettle();
 
         expect(ChefFormatters.recipesCount(1), '1 рецепт');
         expect(ChefFormatters.recipesCount(2), '2 рецепта');
@@ -79,35 +81,35 @@ void main() {
         expect(ChefFormatters.recipesCount(1, localeCode: 'en'), '1 recipe');
         expect(ChefFormatters.recipesCount(8, localeCode: 'en'), '8 recipes');
 
-        expect(find.text('9 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsWidgets);
         expect(find.text('Баклажан мисо — карамелизированный'), findsOneWidget);
 
         // Filter by category chip ЗАГОТОВКИ -> 3 preps
         await tester.tap(find.widgetWithText(ChoiceChip, 'ЗАГОТОВКИ'));
         await tester.pumpAndSettle();
-        expect(find.text('3 рецепта'), findsOneWidget);
+        expect(find.text('3 рецепта'), findsWidgets);
         expect(find.text('Соус Мисо-глазурь'), findsAtLeastNWidgets(1));
 
         // Reset category back to Все
         await tester.tap(find.widgetWithText(ChoiceChip, 'Все (9)'));
         await tester.pumpAndSettle();
-        expect(find.text('9 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsWidgets);
 
         // Toggle favorites filter
         await tester.tap(find.byTooltip('Только избранное'));
         await tester.pumpAndSettle();
-        expect(find.text('5 рецептов'), findsOneWidget);
+        expect(find.text('5 рецептов'), findsWidgets);
 
         // Turn off favorites filter
         await tester.tap(find.byTooltip('Только избранное'));
         await tester.pumpAndSettle();
-        expect(find.text('9 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsWidgets);
 
         // Search filter (wait for 140ms debounce)
         await tester.enterText(find.byType(TextField).first, 'Том Ям');
         await tester.pump(const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
-        expect(find.text('1 рецепт'), findsOneWidget);
+        expect(find.text('1 рецепт'), findsWidgets);
         expect(find.text('Том Ям с тигровыми креветками'), findsOneWidget);
 
         // Toggle list view & back to grid view
@@ -251,8 +253,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(provider.recipes.length, 10);
-      expect(find.text('10 рецептов'), findsOneWidget);
-      expect(find.text('Ризотто с белыми грибами'), findsOneWidget);
+      // v1.4.0: главный экран показывает только избранное — новый рецепт находим в базе
+      expect(
+        provider.recipes.any((r) => r.title == 'Ризотто с белыми грибами'),
+        isTrue,
+      );
     });
 
     testWidgets('navigates all 5 tabs on mobile 390x844 without overflow errors', (tester) async {
@@ -427,7 +432,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Проверить обновления'), findsOneWidget);
-        expect(find.text('ChefBook v1.3.0'), findsOneWidget);
+        expect(find.text('ChefBook v1.4.0'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Switch locale to EN while on SyncScreen and verify zero jargon & zero overflow

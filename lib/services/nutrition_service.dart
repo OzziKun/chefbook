@@ -104,75 +104,134 @@ class NutritionService {
     }
   }
 
-  /// Поиск продукта во встроенном справочнике (RU/EN + нечёткое сопоставление токенов)
+  /// Предвычисленный индекс базы продуктов (перестраивается только при изменении размера allEntries)
+  static int _indexedEntryCount = -1;
+  static final Map<String, NutritionDbEntry> _exactIndex = {};
+  static final List<({NutritionDbEntry entry, List<({String text, Set<String> tokens})> candidates})>
+      _indexedEntries = [];
+  static final Map<String, NutritionDbEntry?> _findEntryCache = {};
+
+  static void _ensureIndexBuilt() {
+    final entries = NutritionDatabase.allEntries;
+    if (_indexedEntryCount == entries.length) return;
+    _indexedEntryCount = entries.length;
+    _exactIndex.clear();
+    _indexedEntries.clear();
+    _findEntryCache.clear();
+
+    for (final entry in entries) {
+      final candList = <({String text, Set<String> tokens})>[];
+      final seen = <String>{};
+
+      void addCandidate(String raw) {
+        final norm = normalizeName(raw);
+        if (norm.isEmpty || !seen.add(norm)) return;
+        _exactIndex.putIfAbsent(norm, () => entry);
+        candList.add((text: norm, tokens: _tokenize(norm)));
+      }
+
+      addCandidate(entry.canonicalName);
+      for (final alias in entry.aliases) {
+        addCandidate(alias);
+      }
+      _indexedEntries.add((entry: entry, candidates: candList));
+    }
+  }
+
+  /// Поиск продукта во встроенном справочнике (RU/EN + нечёткое сопоставление токенов с O(1)-индексом и кэшем)
   NutritionDbEntry? findEntry(String ingredientName) {
     final normalized = normalizeName(ingredientName);
     if (normalized.isEmpty) return null;
 
-    // 1. Точное совпадение
-    for (final entry in NutritionDatabase.allEntries) {
-      if (normalizeName(entry.canonicalName) == normalized) return entry;
-      for (final alias in entry.aliases) {
-        if (normalizeName(alias) == normalized) return entry;
-      }
+    _ensureIndexBuilt();
+
+    // 0. Мгновенный кэш уже встречавшихся ингредиентов
+    if (_findEntryCache.containsKey(normalized)) {
+      return _findEntryCache[normalized];
     }
 
-    // 2. Все значимые токены совпадают или наилучшее подстрочное совпадение
+    // 1. Точное совпадение за O(1)
+    final exact = _exactIndex[normalized];
+    if (exact != null) {
+      _findEntryCache[normalized] = exact;
+      return exact;
+    }
+
+    // 2. Все значимые токены совпадают или наилучшее подстрочное совпадение (по предвычисленному индексу)
     final queryTokens = _tokenize(normalized);
     NutritionDbEntry? bestMatch;
     int bestScore = 0;
 
-    for (final entry in NutritionDatabase.allEntries) {
-      final candidates = [
-        normalizeName(entry.canonicalName),
-        ...entry.aliases.map(normalizeName),
-      ];
-
-      for (final candidate in candidates) {
-        if (candidate.isEmpty) continue;
+    for (final indexed in _indexedEntries) {
+      for (final cand in indexed.candidates) {
+        final candidate = cand.text;
         int score = 0;
         if (normalized.contains(candidate) && candidate.length >= 3) {
           score = 60 + candidate.length * 2;
         } else if (candidate.contains(normalized) && normalized.length >= 3) {
           score = 50 + normalized.length * 2;
-        } else {
-          final candTokens = _tokenize(candidate);
-          if (candTokens.isNotEmpty && queryTokens.isNotEmpty) {
-            final overlap = candTokens.where(queryTokens.contains).length;
-            if (overlap >= 2 || overlap == candTokens.length) {
-              score = overlap * 35;
-            }
+        } else if (cand.tokens.isNotEmpty && queryTokens.isNotEmpty) {
+          var overlap = 0;
+          for (final tok in cand.tokens) {
+            if (queryTokens.contains(tok)) overlap++;
+          }
+          if (overlap >= 2 || overlap == cand.tokens.length) {
+            score = overlap * 35;
           }
         }
         if (score > bestScore) {
           bestScore = score;
-          bestMatch = entry;
+          bestMatch = indexed.entry;
         }
       }
     }
 
-    return bestScore >= 35 ? bestMatch : null;
+    final result = bestScore >= 35 ? bestMatch : null;
+    if (_findEntryCache.length > 2000) {
+      _findEntryCache.clear();
+    }
+    _findEntryCache[normalized] = result;
+    return result;
   }
 
   /// Поиск продуктов для автодополнения в редакторе и на экране «База продуктов»
   List<NutritionDbEntry> searchDatabase(String query, {String? category}) {
     final q = normalizeName(query);
-    return NutritionDatabase.allEntries.where((entry) {
+    _ensureIndexBuilt();
+    final results = <NutritionDbEntry>[];
+    for (final indexed in _indexedEntries) {
+      final entry = indexed.entry;
       if (category != null && category.isNotEmpty && entry.category != category) {
-        return false;
+        continue;
       }
-      if (q.isEmpty) return true;
-      if (normalizeName(entry.canonicalName).contains(q)) return true;
-      return entry.aliases.any((a) => normalizeName(a).contains(q));
-    }).toList();
+      if (q.isEmpty) {
+        results.add(entry);
+        continue;
+      }
+      var matched = false;
+      for (final cand in indexed.candidates) {
+        if (cand.text.contains(q)) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) results.add(entry);
+    }
+    return results;
   }
 
-  /// Полный расчёт КБЖУ рецепта с рекурсивным раскрытием ЗАГОТОВОК и защитой от циклов
+  /// Полный расчёт КБЖУ рецепта с рекурсивным раскрытием ЗАГОТОВОК, защитой от циклов и общим кэшем ПФ
   NutritionCalculationResult calculateRecipeNutrition(
     Recipe recipe,
     Map<String, Recipe> allRecipesById, {
     Set<String>? visitedIds,
+    Map<String, NutritionCalculationResult>? sharedCache,
   }) {
+    if (sharedCache != null && visitedIds == null) {
+      final cached = sharedCache[recipe.id];
+      if (cached != null) return cached;
+    }
+
     final visited = <String>{...?visitedIds, recipe.id};
 
     double rawWeightGrams = 0;
@@ -207,11 +266,16 @@ class NutritionService {
         }
         final subRecipe = allRecipesById[subId];
         if (subRecipe != null) {
-          final subResult = calculateRecipeNutrition(
-            subRecipe,
-            allRecipesById,
-            visitedIds: visited,
-          );
+          final subResult = sharedCache?[subId] ??
+              calculateRecipeNutrition(
+                subRecipe,
+                allRecipesById,
+                visitedIds: visited,
+                sharedCache: sharedCache,
+              );
+          if (sharedCache != null && !subResult.hasCircularSubRecipe) {
+            sharedCache[subId] = subResult;
+          }
           if (subResult.hasCircularSubRecipe) hasCycle = true;
           final subServingGrams = subRecipe.servings > 0
               ? subResult.effectiveYieldGrams / subRecipe.servings
@@ -368,22 +432,25 @@ class NutritionService {
     return results;
   }
 
+  static final RegExp _parenRegex = RegExp(r'\([^)]*\)');
+  static final RegExp _nonWordRegex = RegExp(r'[^a-zа-я0-9%\s\-]');
+  static final RegExp _multiSpaceRegex = RegExp(r'\s+');
+  static final RegExp _tokenSplitRegex = RegExp(r'[\s\-]+');
+  static final RegExp _combinedNoiseRegex = RegExp(
+    '(?:^|(?<=[\\s\\-]))(?:${_noiseWords.map(RegExp.escape).join('|')})(?=\$|\\s|\\-)',
+  );
+
   static String normalizeName(String raw) {
     var s = raw.toLowerCase().replaceAll('ё', 'е');
-    s = s.replaceAll(RegExp(r'\([^)]*\)'), ' ');
-    s = s.replaceAll(RegExp(r'[^a-zа-я0-9%\s\-]'), ' ');
-    for (final noise in _noiseWords) {
-      s = s.replaceAll(
-        RegExp('(?:^|(?<=[\\s\\-]))${RegExp.escape(noise)}(?=\$|\\s|\\-)'),
-        ' ',
-      );
-    }
-    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceAll(_parenRegex, ' ');
+    s = s.replaceAll(_nonWordRegex, ' ');
+    s = s.replaceAll(_combinedNoiseRegex, ' ');
+    return s.replaceAll(_multiSpaceRegex, ' ').trim();
   }
 
   static Set<String> _tokenize(String normalized) {
     return normalized
-        .split(RegExp(r'[\s\-]+'))
+        .split(_tokenSplitRegex)
         .where((t) => t.length >= 3)
         .toSet();
   }

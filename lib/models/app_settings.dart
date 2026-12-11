@@ -79,6 +79,20 @@ enum MeasurementSystem {
   }
 }
 
+enum HomeFeedMode {
+  favorites,
+  allActive,
+  recent;
+
+  static HomeFeedMode fromString(String? value) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    for (final m in HomeFeedMode.values) {
+      if (m.name.toLowerCase() == normalized) return m;
+    }
+    return HomeFeedMode.favorites;
+  }
+}
+
 /// Настройки приложения ChefBook
 class AppSettings {
   static const String cookingModePro = 'pro';
@@ -107,6 +121,7 @@ class AppSettings {
   final bool defaultGridView;
   final RecipeViewMode recipeViewMode;
   final MeasurementSystem measurementSystem;
+  final HomeFeedMode homeFeedMode;
   final String chefName;
   final DateTime? settingsUpdatedAt;
   final bool cookModeKeepScreenOn;
@@ -136,6 +151,7 @@ class AppSettings {
     this.defaultGridView = true,
     RecipeViewMode? recipeViewMode,
     this.measurementSystem = MeasurementSystem.metric,
+    this.homeFeedMode = HomeFeedMode.favorites,
     this.chefName = '',
     this.settingsUpdatedAt,
     this.cookModeKeepScreenOn = true,
@@ -201,6 +217,7 @@ class AppSettings {
     bool? defaultGridView,
     RecipeViewMode? recipeViewMode,
     MeasurementSystem? measurementSystem,
+    HomeFeedMode? homeFeedMode,
     String? chefName,
     DateTime? settingsUpdatedAt,
     bool? cookModeKeepScreenOn,
@@ -245,6 +262,7 @@ class AppSettings {
       defaultGridView: nextViewMode == RecipeViewMode.grid,
       recipeViewMode: nextViewMode,
       measurementSystem: measurementSystem ?? this.measurementSystem,
+      homeFeedMode: homeFeedMode ?? this.homeFeedMode,
       chefName: chefName ?? this.chefName,
       settingsUpdatedAt: settingsUpdatedAt ?? this.settingsUpdatedAt,
       cookModeKeepScreenOn: cookModeKeepScreenOn ?? this.cookModeKeepScreenOn,
@@ -287,6 +305,7 @@ class AppSettings {
         'defaultGridView': recipeViewMode == RecipeViewMode.grid,
         'recipeViewMode': recipeViewMode.name,
         'measurementSystem': measurementSystem.name,
+        'homeFeedMode': homeFeedMode.name,
         if (chefName.isNotEmpty) 'chefName': chefName,
         if (settingsUpdatedAt != null)
           'settingsUpdatedAt': settingsUpdatedAt!.toUtc().toIso8601String(),
@@ -339,6 +358,7 @@ class AppSettings {
       measurementSystem: MeasurementSystem.fromString(
         json['measurementSystem']?.toString(),
       ),
+      homeFeedMode: HomeFeedMode.fromString(json['homeFeedMode']?.toString()),
       chefName: json['chefName']?.toString() ?? '',
       settingsUpdatedAt: DateTime.tryParse(
         json['settingsUpdatedAt']?.toString() ?? '',

@@ -2,6 +2,7 @@ import 'category.dart';
 import 'chef_note.dart';
 import 'meal_plan_entry.dart';
 import 'recipe.dart';
+import 'recipe_book.dart';
 import 'recipe_tag.dart';
 import 'shopping_item.dart';
 
@@ -11,6 +12,7 @@ class ChefBookBackupPayload {
   final DateTime exportedAt;
   final String appVersion;
   final List<Recipe> recipes;
+  final List<RecipeBook> books;
   final List<Category> categories;
   final List<RecipeTag> tags;
   final List<ShoppingItem> shoppingItems;
@@ -24,6 +26,7 @@ class ChefBookBackupPayload {
     required this.exportedAt,
     this.appVersion = '1.0.0',
     required this.recipes,
+    this.books = const [],
     required this.categories,
     required this.tags,
     required this.shoppingItems,
@@ -38,6 +41,7 @@ class ChefBookBackupPayload {
         'exportedAt': exportedAt.toUtc().toIso8601String(),
         'appVersion': appVersion,
         'recipes': recipes.map((e) => e.toJson()).toList(),
+        if (books.isNotEmpty) 'books': books.map((e) => e.toJson()).toList(),
         'categories': categories.map((e) => e.toJson()).toList(),
         'tags': tags.map((e) => e.toJson()).toList(),
         'shoppingItems': shoppingItems.map((e) => e.toJson()).toList(),
@@ -76,6 +80,11 @@ class ChefBookBackupPayload {
       recipes: (json['recipes'] as List<dynamic>?)
               ?.whereType<Map>()
               .map((e) => Recipe.fromJson(Map<String, dynamic>.from(e)))
+              .toList() ??
+          const [],
+      books: (json['books'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => RecipeBook.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??
           const [],
       categories: (json['categories'] as List<dynamic>?)

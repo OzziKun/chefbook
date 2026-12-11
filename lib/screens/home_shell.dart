@@ -28,7 +28,7 @@ import 'settings_screen.dart';
 import 'shopping_list_screen.dart';
 import 'sync_screen.dart';
 
-/// Корневая адаптивная оболочка ChefBook v1.3.0:
+/// Корневая адаптивная оболочка ChefBook v1.4.0:
 /// 5 вкладок с ленивой инициализацией (убирает микрофризы на старте),
 /// Drawer, FAB «+ Добавить», ActiveTimerBar, Android Share Intent и открытие `.chefcard`/`.chefbook`.
 class HomeShell extends StatefulWidget {

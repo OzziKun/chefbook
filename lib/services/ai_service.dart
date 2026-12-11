@@ -41,9 +41,9 @@ class AiService {
         ? ' (на русском)'
         : (toEn ? ' (in English)' : '');
     final translateRule = toRu
-        ? '- Переведи название, описание, ингредиенты, заметки и шаги на грамотный кулинарный русский язык.'
+        ? '- ОБЯЗАТЕЛЬНО переведи ВСЕ текстовые поля на грамотный кулинарный русский язык: title, description, каждый ingredients[].name, каждый ingredients[].note (заметки к продуктам), каждый steps[].instruction (шаги приготовления) и каждый steps[].tip (советы). Не оставляй английские фразы в note и steps.'
         : (toEn
-            ? '- Translate title, description, ingredients, notes, and steps into natural, professional culinary English. Keep numeric amounts exact.'
+            ? '- MANDATORY: Translate EVERY text field into natural, professional culinary English: title, description, every ingredients[].name, every ingredients[].note, every steps[].instruction, and every steps[].tip. Do not leave Russian text in notes or steps. Keep numeric amounts exact.'
             : '');
     final unitsRule = toEn
         ? '- Keep units normalized as: g, kg, ml, L, pcs, tbsp, tsp, cup, clove, pinch, bunch, to taste.'

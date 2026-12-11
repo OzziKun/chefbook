@@ -18,10 +18,12 @@ import '../models/kitchen_timer.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
+import '../models/recipe_book.dart';
 import '../models/recipe_card_payload.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
 import '../services/ai_service.dart';
+import '../services/free_translation_service.dart';
 import '../services/google_drive_sync_service.dart';
 import '../services/nutrition_service.dart';
 import '../services/recipe_importer_service.dart';
@@ -54,6 +56,7 @@ class AppProvider extends ChangeNotifier {
   final GoogleDriveSyncService driveSyncService;
   final TimerService timerService;
   final AiService aiService;
+  final FreeTranslationService freeTranslationService;
   final UpdateService updateService;
 
   bool _isReady = false;
@@ -68,6 +71,7 @@ class AppProvider extends ChangeNotifier {
 
   // Основные коллекции
   List<Recipe> _recipes = [];
+  List<RecipeBook> _books = [];
   List<Category> _categories = [];
   List<RecipeTag> _tags = [];
   List<ShoppingItem> _shoppingItems = [];
@@ -92,6 +96,8 @@ class AppProvider extends ChangeNotifier {
   bool _didStartupSilentSync = false;
 
   // Фильтры и сортировка каталога рецептов
+  String? _selectedBookId; // null = Главный обзор (Книги + Избранное)
+  bool _includeHiddenBooksInSearch = false;
   String _searchQuery = '';
   String? _selectedCategoryId; // null = Все
   final Set<String> _selectedTagIds = {};
@@ -109,6 +115,7 @@ class AppProvider extends ChangeNotifier {
   AppProvider({
     StorageRepository? storage,
     AiService? aiService,
+    FreeTranslationService? freeTranslationService,
     NutritionService? nutritionService,
     RecipeImporterService? importerService,
     RecipeSearchService? searchService,
@@ -118,6 +125,8 @@ class AppProvider extends ChangeNotifier {
     this.autoSyncDebounceDuration = const Duration(seconds: 4),
   })  : storage = storage ?? StorageRepository(),
         aiService = aiService ?? AiService(),
+        freeTranslationService =
+            freeTranslationService ?? FreeTranslationService(),
         nutritionService = nutritionService ?? NutritionService(aiService: aiService),
         importerService = importerService ?? RecipeImporterService(aiService: aiService),
         searchService = searchService ?? RecipeSearchService(),
@@ -145,6 +154,92 @@ class AppProvider extends ChangeNotifier {
   String? get updateStatusMessage => _updateStatusMessage;
 
   List<Recipe> get recipes => List.unmodifiable(_recipes);
+  List<RecipeBook> get books => List.unmodifiable(_books);
+  String? get selectedBookId => _selectedBookId;
+  bool get includeHiddenBooksInSearch => _includeHiddenBooksInSearch;
+  RecipeBook? get selectedBook => _selectedBookId == null
+      ? null
+      : _books.where((b) => b.id == _selectedBookId).firstOrNull;
+  Set<String> get _hiddenBookIds => {
+        for (final b in _books)
+          if (b.hiddenFromOverview) b.id,
+      };
+  bool get hasHiddenBooks => _books.any((b) => b.hiddenFromOverview);
+
+  RecipeBook? getBookById(String id) =>
+      _books.where((b) => b.id == id).firstOrNull;
+
+  String bookDisplayName(RecipeBook book, {String? localeCode}) {
+    final code = localeCode ?? _settings.localeCode;
+    if (book.id == RecipeBook.personalId &&
+        (book.name == 'Дом' || book.name == 'Home' || book.name.isEmpty)) {
+      return code == 'en' ? 'Home' : 'Дом';
+    }
+    return book.name;
+  }
+
+  int countRecipesInBook(String bookId) =>
+      _recipes.where((r) => r.effectiveBookId == bookId).length;
+
+  /// Категории, актуальные для текущей открытой книги (или активных книг на главном)
+  List<Category> categoriesForBook(String? bookId) {
+    final scoped = bookId != null
+        ? _recipes.where((r) => r.effectiveBookId == bookId).toList()
+        : _recipes
+            .where((r) => !_hiddenBookIds.contains(r.effectiveBookId))
+            .toList();
+    if (bookId == null || bookId == RecipeBook.personalId) {
+      // В личной книге показываем все системные категории + используемые пользовательские (без пустых чужих ресторанных)
+      final usedIds = <String>{for (final r in scoped) ...r.categoryIds};
+      return _categories
+          .where((c) => c.isSystem || usedIds.contains(c.id))
+          .toList();
+    }
+    final usedIds = <String>{for (final r in scoped) ...r.categoryIds};
+    final hasPreps = scoped.any((r) => r.isPrep);
+    return _categories
+        .where(
+          (c) =>
+              usedIds.contains(c.id) ||
+              (c.id == 'cat_prep' && hasPreps),
+        )
+        .toList();
+  }
+
+  /// Теги (разделы), актуальные для текущей книги (например: Суши, Соусы, WOK внутри Fuji)
+  List<RecipeTag> tagsForBook(String? bookId) {
+    final scoped = bookId != null
+        ? _recipes.where((r) => r.effectiveBookId == bookId).toList()
+        : _recipes
+            .where((r) => !_hiddenBookIds.contains(r.effectiveBookId))
+            .toList();
+    final usedTagIds = <String>{for (final r in scoped) ...r.tagIds};
+    return _tags
+        .where((t) => usedTagIds.contains(t.id) && t.id != 'tag_fuji')
+        .toList();
+  }
+
+  /// Рецепты для главного экрана (когда книга не открыта и фильтры/поиск не заданы):
+  /// по умолчанию только Избранные из активных (не скрытых) книг!
+  List<Recipe> get homeFeedRecipes {
+    final base = filteredRecipes;
+    if (_selectedBookId != null || hasActiveFilters) return base;
+    switch (_settings.homeFeedMode) {
+      case HomeFeedMode.favorites:
+        return base.where((r) => r.isFavorite).toList();
+      case HomeFeedMode.recent:
+        final copy = List<Recipe>.from(base);
+        copy.sort((a, b) {
+          final da = a.lastViewedAt ?? a.updatedAt;
+          final db = b.lastViewedAt ?? b.updatedAt;
+          return db.compareTo(da);
+        });
+        return copy.take(20).toList();
+      case HomeFeedMode.allActive:
+        return base;
+    }
+  }
+
   List<Category> get categories => List.unmodifiable(_categories);
   List<RecipeTag> get tags => List.unmodifiable(_tags);
   List<ShoppingItem> get shoppingItems => List.unmodifiable(_shoppingItems);
@@ -176,6 +271,12 @@ class AppProvider extends ChangeNotifier {
       _maxCaloriesPerServing != null ||
       _ingredientFilter.trim().isNotEmpty;
 
+  bool get hasActiveFilters =>
+      _searchQuery.trim().isNotEmpty ||
+      _selectedCategoryId != null ||
+      _onlyFavorites ||
+      hasActiveAdvancedFilters;
+
   Map<String, Recipe> get recipesById {
     return _recipesByIdCache ??= {
       for (final r in _recipes) r.id: r,
@@ -198,7 +299,11 @@ class AppProvider extends ChangeNotifier {
     if (cached != null && _recipesByIdCache?[recipe.id] == recipe) {
       return cached;
     }
-    final result = nutritionService.calculateRecipeNutrition(recipe, recipesById);
+    final result = nutritionService.calculateRecipeNutrition(
+      recipe,
+      recipesById,
+      sharedCache: _nutritionCache,
+    );
     if (recipesById[recipe.id] == recipe) {
       _nutritionCache[recipe.id] = result;
     }
@@ -216,8 +321,20 @@ class AppProvider extends ChangeNotifier {
 
     final q = _searchQuery.trim().toLowerCase().replaceAll('ё', 'е');
     final ingQ = _ingredientFilter.trim().toLowerCase().replaceAll('ё', 'е');
+    final hiddenIds = _hiddenBookIds;
 
     final list = _recipes.where((r) {
+      if (_selectedBookId != null) {
+        if (r.effectiveBookId != _selectedBookId) return false;
+      } else {
+        // На главном экране скрытые книги не участвуют в просмотре и общем поиске
+        // (если только пользователь сам не включил поиск по скрытым книгам).
+        final allowHidden =
+            _includeHiddenBooksInSearch && (q.isNotEmpty || ingQ.isNotEmpty);
+        if (!allowHidden && hiddenIds.contains(r.effectiveBookId)) {
+          return false;
+        }
+      }
       if (_selectedCategoryId != null) {
         if (_selectedCategoryId == 'cat_prep') {
           if (!r.isPrep && !r.categoryIds.contains('cat_prep')) return false;
@@ -348,6 +465,7 @@ class AppProvider extends ChangeNotifier {
       }
 
       final seedLocale = _settings.localeCode;
+      _books = [RecipeBook.defaultPersonal(localeCode: seedLocale)];
       _categories = List<Category>.from(ChefSeedData.categories);
       _tags = List<RecipeTag>.from(ChefSeedData.tags);
       _recipes = ChefSeedData.buildSeedRecipes(localeCode: seedLocale);
@@ -357,6 +475,7 @@ class AppProvider extends ChangeNotifier {
         ChefSeedData.buildSeedShoppingItems(localeCode: seedLocale),
       );
 
+      await storage.saveBooks(_books);
       await storage.saveCategories(_categories);
       await storage.saveTags(_tags);
       await storage.saveRecipes(_recipes);
@@ -383,6 +502,7 @@ class AppProvider extends ChangeNotifier {
         await storage.saveSettings(_settings);
       }
 
+      _books = await storage.loadBooks();
       _categories = await storage.loadCategories();
       if (_categories.isEmpty) {
         _categories = List<Category>.from(ChefSeedData.categories);
@@ -393,6 +513,12 @@ class AppProvider extends ChangeNotifier {
       _notes = await storage.loadNotes();
       _mealPlanEntries = await storage.loadMealPlan();
       _shoppingItems = await storage.loadShoppingItems();
+
+      final migrated = _ensureBooksAndMigrateFuji();
+      if (migrated) {
+        await storage.saveBooks(_books);
+        await storage.saveRecipes(_recipes);
+      }
     }
 
     _invalidateRecipeCaches();
@@ -541,7 +667,10 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void resetAllFilters() {
+  void resetAllFilters({bool clearBook = false}) {
+    if (clearBook) {
+      _selectedBookId = null;
+    }
     _searchQuery = '';
     _selectedCategoryId = null;
     _selectedTagIds.clear();
@@ -550,22 +679,172 @@ class AppProvider extends ChangeNotifier {
     _maxTimeMinutes = null;
     _maxCaloriesPerServing = null;
     _ingredientFilter = '';
+    _includeHiddenBooksInSearch = false;
     _invalidateFilterCache();
     notifyListeners();
+  }
+
+  // ==================== КНИГИ / КУХНИ (RECIPE BOOKS) ====================
+
+  void selectBook(String? bookId) {
+    if (_selectedBookId == bookId) return;
+    _selectedBookId = bookId;
+    _selectedCategoryId = null;
+    _selectedTagIds.clear();
+    _onlyPreps = false;
+    _onlyFavorites = false;
+    _searchQuery = '';
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void toggleIncludeHiddenBooksInSearch() {
+    _includeHiddenBooksInSearch = !_includeHiddenBooksInSearch;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  Future<void> setHomeFeedMode(HomeFeedMode mode) async {
+    if (_settings.homeFeedMode == mode) return;
+    await updateSettings(
+      _settings.copyWith(
+        homeFeedMode: mode,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
+  }
+
+  Future<RecipeBook> saveBook(RecipeBook book) async {
+    final now = DateTime.now().toUtc();
+    final updated = book.copyWith(updatedAt: now);
+    final idx = _books.indexWhere((b) => b.id == updated.id);
+    if (idx >= 0) {
+      _books[idx] = updated;
+    } else {
+      _books.add(updated);
+    }
+    _books.sort((a, b) {
+      if (a.isSystem && !b.isSystem) return -1;
+      if (!a.isSystem && b.isSystem) return 1;
+      final byOrder = a.sortOrder.compareTo(b.sortOrder);
+      return byOrder != 0 ? byOrder : a.createdAt.compareTo(b.createdAt);
+    });
+    _deletedIds['books']?.remove(updated.id);
+    _invalidateFilterCache();
+    await storage.saveBooks(_books);
+    notifyListeners();
+    _scheduleAutoSync();
+    return updated;
+  }
+
+  Future<void> toggleBookHiddenFromOverview(String bookId) async {
+    final idx = _books.indexWhere((b) => b.id == bookId);
+    if (idx < 0) return;
+    final current = _books[idx];
+    await saveBook(
+      current.copyWith(hiddenFromOverview: !current.hiddenFromOverview),
+    );
+  }
+
+  Future<void> deleteBook(
+    String bookId, {
+    bool deleteContainedRecipes = false,
+  }) async {
+    if (bookId == RecipeBook.personalId) return;
+    _books.removeWhere((b) => b.id == bookId);
+    _recordDeletion('books', bookId);
+    if (_selectedBookId == bookId) {
+      _selectedBookId = null;
+    }
+    if (deleteContainedRecipes) {
+      final toDelete =
+          _recipes.where((r) => r.effectiveBookId == bookId).map((r) => r.id).toList();
+      for (final rid in toDelete) {
+        _recordDeletion('recipes', rid);
+      }
+      _recipes.removeWhere((r) => r.effectiveBookId == bookId);
+    } else {
+      final now = DateTime.now().toUtc();
+      _recipes = _recipes
+          .map(
+            (r) => r.effectiveBookId == bookId
+                ? r.copyWith(bookId: RecipeBook.personalId, updatedAt: now)
+                : r,
+          )
+          .toList();
+    }
+    _invalidateRecipeCaches();
+    await storage.saveBooks(_books);
+    await storage.saveRecipes(_recipes);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+    _scheduleAutoSync();
+  }
+
+  /// Гарантирует наличие базовой книги «Дом» и автоматически переносит рецепты
+  /// категории/тега `Fuji` (без назначенной книги) в изолированную скрытую книгу «Fuji».
+  bool _ensureBooksAndMigrateFuji() {
+    var changed = false;
+    if (!_books.any((b) => b.id == RecipeBook.personalId)) {
+      _books.insert(
+        0,
+        RecipeBook.defaultPersonal(localeCode: _settings.localeCode),
+      );
+      changed = true;
+    }
+
+    final hasUnassignedFuji = _recipes.any(
+      (r) =>
+          (r.bookId == null || r.bookId!.isEmpty) &&
+          (r.categoryIds.contains('cat_fuji') || r.tagIds.contains('tag_fuji')),
+    );
+    if (hasUnassignedFuji) {
+      if (!_books.any((b) => b.id == RecipeBook.fujiId)) {
+        _books.add(RecipeBook.defaultFuji());
+        changed = true;
+      }
+      _recipes = _recipes.map((r) {
+        if ((r.bookId == null || r.bookId!.isEmpty) &&
+            (r.categoryIds.contains('cat_fuji') ||
+                r.tagIds.contains('tag_fuji'))) {
+          changed = true;
+          return r.copyWith(bookId: RecipeBook.fujiId);
+        }
+        return r;
+      }).toList();
+    }
+
+    // Упорядочиваем книги: системная «Дом» всегда первая
+    _books.sort((a, b) {
+      if (a.isSystem && !b.isSystem) return -1;
+      if (!a.isSystem && b.isSystem) return 1;
+      final byOrder = a.sortOrder.compareTo(b.sortOrder);
+      return byOrder != 0 ? byOrder : a.createdAt.compareTo(b.createdAt);
+    });
+    return changed;
   }
 
   // ==================== РЕЦЕПТЫ CRUD ====================
 
   Recipe? getRecipeById(String id) => recipesById[id];
 
-  int countRecipesInCategory(String? categoryId) {
-    if (categoryId == null) return _recipes.length;
+  int countRecipesInCategory(String? categoryId, {String? bookId}) {
+    final effectiveScopeBook = bookId ?? _selectedBookId;
+    final hiddenIds = _hiddenBookIds;
+    final scoped = _recipes.where((r) {
+      if (effectiveScopeBook != null) {
+        return r.effectiveBookId == effectiveScopeBook;
+      }
+      return !hiddenIds.contains(r.effectiveBookId);
+    });
+    if (categoryId == null) return scoped.length;
     if (categoryId == 'cat_prep') {
-      return _recipes
+      return scoped
           .where((r) => r.isPrep || r.categoryIds.contains('cat_prep'))
           .length;
     }
-    return _recipes.where((r) => r.categoryIds.contains(categoryId)).length;
+    return scoped.where((r) => r.categoryIds.contains(categoryId)).length;
   }
 
   String categoryNamesFor(Recipe recipe, {String? localeCode}) {
@@ -1074,6 +1353,7 @@ class AppProvider extends ChangeNotifier {
         updated.cookingMode != _settings.cookingMode ||
         updated.recipeViewMode != _settings.recipeViewMode ||
         updated.measurementSystem != _settings.measurementSystem ||
+        updated.homeFeedMode != _settings.homeFeedMode ||
         updated.chefName != _settings.chefName ||
         updated.autoTranslateImports != _settings.autoTranslateImports ||
         updated.autoCalculateNutritionWithAi !=
@@ -1370,14 +1650,17 @@ class AppProvider extends ChangeNotifier {
     return imported;
   }
 
-  /// Перевести рецепт на текущий язык приложения (ИИ если подключён ключ, иначе офлайн-словарь ингредиентов)
+  /// Перевести рецепт на текущий язык приложения:
+  /// 1) ИИ (если подключён API-ключ),
+  /// 2) Бесплатный онлайн-перевод всей техкарты (название, описание, ингредиенты, заметки и шаги),
+  /// 3) Офлайн-словарь ингредиентов, единиц и заметок (если нет интернета).
   Future<({Recipe recipe, bool usedAi})> translateRecipeToAppLanguage(
     Recipe recipe, {
     bool saveToBook = false,
   }) async {
     final targetLocale = _settings.localeCode;
     Recipe? result;
-    var usedAi = false;
+    var translatedFully = false;
 
     if (_settings.hasAiKey) {
       try {
@@ -1386,7 +1669,17 @@ class AppProvider extends ChangeNotifier {
           settings: _settings,
           targetLocale: targetLocale,
         );
-        if (result != null) usedAi = true;
+        if (result != null) translatedFully = true;
+      } catch (_) {}
+    }
+
+    if (result == null) {
+      try {
+        result = await freeTranslationService.translateRecipe(
+          recipe,
+          targetLocale: targetLocale,
+        );
+        if (result != null) translatedFully = true;
       } catch (_) {}
     }
 
@@ -1399,7 +1692,7 @@ class AppProvider extends ChangeNotifier {
     if (saveToBook && getRecipeById(recipe.id) != null) {
       await saveRecipe(result);
     }
-    return (recipe: result, usedAi: usedAi);
+    return (recipe: result, usedAi: translatedFully);
   }
 
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================
@@ -1413,6 +1706,7 @@ class AppProvider extends ChangeNotifier {
         'defaultGridView': _settings.recipeViewMode == RecipeViewMode.grid,
         'recipeViewMode': _settings.recipeViewMode.name,
         'measurementSystem': _settings.measurementSystem.name,
+        'homeFeedMode': _settings.homeFeedMode.name,
         if (_settings.chefName.isNotEmpty) 'chefName': _settings.chefName,
         if (_settings.settingsUpdatedAt != null)
           'settingsUpdatedAt':
@@ -1430,6 +1724,7 @@ class AppProvider extends ChangeNotifier {
       exportedAt: DateTime.now().toUtc(),
       appVersion: UpdateService.currentVersion,
       recipes: _recipes,
+      books: _books,
       categories: _categories,
       tags: _tags,
       shoppingItems: _shoppingItems,
@@ -1448,6 +1743,7 @@ class AppProvider extends ChangeNotifier {
   Future<SyncResult> importBackupJson(
     String rawJson, {
     bool merge = true,
+    String? targetBookId,
   }) async {
     final now = DateTime.now().toUtc();
     final isEn = _settings.isEnglish;
@@ -1462,7 +1758,25 @@ class AppProvider extends ChangeNotifier {
           timestamp: now,
         );
       }
-      final incoming = ChefBookBackupPayload.fromJson(decoded);
+      var incoming = ChefBookBackupPayload.fromJson(decoded);
+      if (targetBookId != null && targetBookId.trim().isNotEmpty) {
+        incoming = ChefBookBackupPayload(
+          schemaVersion: incoming.schemaVersion,
+          exportedAt: incoming.exportedAt,
+          appVersion: incoming.appVersion,
+          recipes: incoming.recipes
+              .map((r) => r.copyWith(bookId: targetBookId.trim()))
+              .toList(),
+          books: incoming.books,
+          categories: incoming.categories,
+          tags: incoming.tags,
+          shoppingItems: incoming.shoppingItems,
+          mealPlanEntries: incoming.mealPlanEntries,
+          notes: incoming.notes,
+          deletedIds: incoming.deletedIds,
+          safeSettings: incoming.safeSettings,
+        );
+      }
       final target = merge
           ? GoogleDriveSyncService.mergePayloads(
               local: buildBackupPayload(),
@@ -1610,17 +1924,20 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> resetToDemoData() async {
+    _books = [RecipeBook.defaultPersonal(localeCode: _settings.localeCode)];
+    _selectedBookId = null;
     _categories = List<Category>.from(ChefSeedData.categories);
     _tags = List<RecipeTag>.from(ChefSeedData.tags);
-    _recipes = ChefSeedData.buildSeedRecipes();
-    _notes = ChefSeedData.buildSeedNotes();
-    _mealPlanEntries = ChefSeedData.buildSeedMealPlan();
+    _recipes = ChefSeedData.buildSeedRecipes(localeCode: _settings.localeCode);
+    _notes = ChefSeedData.buildSeedNotes(localeCode: _settings.localeCode);
+    _mealPlanEntries =
+        ChefSeedData.buildSeedMealPlan(localeCode: _settings.localeCode);
     _deletedIds = {};
     _invalidateRecipeCaches();
     _recipesSaveDebounce?.cancel();
     _hasPendingRecipesSave = false;
     await storage.saveFullPayload(buildBackupPayload());
-    resetAllFilters();
+    resetAllFilters(clearBook: true);
     notifyListeners();
   }
 
@@ -1629,6 +1946,9 @@ class AppProvider extends ChangeNotifier {
     bool forceApplySettings = false,
   }) async {
     _recipes = List<Recipe>.from(payload.recipes);
+    if (payload.books.isNotEmpty) {
+      _books = List<RecipeBook>.from(payload.books);
+    }
     _categories = payload.categories.isNotEmpty
         ? List<Category>.from(payload.categories)
         : List<Category>.from(ChefSeedData.categories);
@@ -1639,10 +1959,11 @@ class AppProvider extends ChangeNotifier {
     _deletedIds = payload.deletedIds.map(
       (k, v) => MapEntry(k, Map<String, String>.from(v)),
     );
+    _ensureBooksAndMigrateFuji();
     _invalidateRecipeCaches();
     _recipesSaveDebounce?.cancel();
     _hasPendingRecipesSave = false;
-    await storage.saveFullPayload(payload);
+    await storage.saveFullPayload(buildBackupPayload());
     final safe = payload.safeSettings;
     if (safe != null && safe.isNotEmpty) {
       final remoteSettingsAt = DateTime.tryParse(
@@ -1683,6 +2004,9 @@ class AppProvider extends ChangeNotifier {
               ? MeasurementSystem.fromString(
                   safe['measurementSystem']?.toString(),
                 )
+              : null,
+          homeFeedMode: safe['homeFeedMode'] != null
+              ? HomeFeedMode.fromString(safe['homeFeedMode']?.toString())
               : null,
           chefName: safe['chefName']?.toString(),
           settingsUpdatedAt: remoteSettingsAt ?? payload.exportedAt,

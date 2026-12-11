@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import '../services/unit_converter_service.dart';
+
 /// Кулинарные и двуязычные (RU/EN) форматтеры ChefBook
 abstract final class ChefFormatters {
   /// Грамотная русская плюрализация:
@@ -113,17 +115,21 @@ abstract final class ChefFormatters {
     String localeCode = 'ru',
   }) {
     final normalizedUnit = unit.trim().toLowerCase();
+    final displayUnit = UnitConverterService.localizeUnit(unit, localeCode);
     if (amount <= 0) {
-      if (normalizedUnit.isEmpty || normalizedUnit == 'по вкусу') {
+      if (normalizedUnit.isEmpty ||
+          normalizedUnit == 'по вкусу' ||
+          normalizedUnit == 'to taste') {
         return localeCode == 'en' ? 'to taste' : 'по вкусу';
       }
-      return unit;
+      return displayUnit;
     }
 
     double rounded;
     if (normalizedUnit == 'г' ||
         normalizedUnit == 'гр' ||
         normalizedUnit == 'g' ||
+        normalizedUnit == 'gr' ||
         normalizedUnit == 'мл' ||
         normalizedUnit == 'ml') {
       if (amount >= 100) {
@@ -136,8 +142,12 @@ abstract final class ChefFormatters {
     } else if (normalizedUnit == 'шт' ||
         normalizedUnit == 'pcs' ||
         normalizedUnit == 'ст.л.' ||
+        normalizedUnit == 'tbsp' ||
         normalizedUnit == 'ч.л.' ||
-        normalizedUnit == 'стакан') {
+        normalizedUnit == 'tsp' ||
+        normalizedUnit == 'стакан' ||
+        normalizedUnit == 'cup' ||
+        normalizedUnit == 'cups') {
       rounded = (amount * 4).round() / 4;
       if (rounded == 0 && amount > 0) rounded = 0.25;
     } else {
@@ -149,7 +159,7 @@ abstract final class ChefFormatters {
         : (rounded * 100 % 10 == 0
             ? rounded.toStringAsFixed(1)
             : rounded.toStringAsFixed(2));
-    return unit.trim().isEmpty ? numStr : '$numStr $unit';
+    return displayUnit.trim().isEmpty ? numStr : '$numStr $displayUnit';
   }
 
   /// Форматирование веса (г / кг или g / kg)
