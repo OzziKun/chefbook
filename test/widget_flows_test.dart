@@ -427,7 +427,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Проверить обновления'), findsOneWidget);
-        expect(find.text('ChefBook v1.2.1'), findsOneWidget);
+        expect(find.text('ChefBook v1.2.2'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Switch locale to EN while on SyncScreen and verify zero jargon & zero overflow

@@ -214,14 +214,17 @@ ${jsonEncode(ingredientNames)}
       return 'Укажите API-ключ для проверки';
     }
     try {
-      final res = await _requestJsonObject(
+      final result = await _requestJsonObjectDetailed(
         prompt: 'Верни JSON {"status": "ok"}',
         settings: settings,
       );
-      if (res != null) {
-        return 'Подключение успешно (${settings.aiProvider.label}, ${settings.aiModel})';
+      if (result.json != null) {
+        final effectiveModel = settings.aiModel.trim().isEmpty
+            ? settings.aiProvider.defaultModel
+            : settings.aiModel.trim();
+        return 'Подключение успешно (${settings.aiProvider.label}, $effectiveModel)';
       }
-      return 'Не удалось получить корректный ответ от API';
+      return result.error ?? 'Не удалось получить корректный ответ от API';
     } catch (e) {
       return 'Ошибка подключения: $e';
     }
@@ -231,30 +234,47 @@ ${jsonEncode(ingredientNames)}
     required String prompt,
     required AppSettings settings,
   }) async {
+    final res = await _requestJsonObjectDetailed(
+      prompt: prompt,
+      settings: settings,
+    );
+    return res.json;
+  }
+
+  Future<({Map<String, dynamic>? json, String? error})>
+      _requestJsonObjectDetailed({
+    required String prompt,
+    required AppSettings settings,
+  }) async {
     try {
       if (settings.aiProvider == AiProvider.gemini) {
         return await _callGemini(prompt, settings);
       } else {
         return await _callOpenAi(prompt, settings);
       }
-    } catch (_) {
-      return null;
+    } catch (e) {
+      return (json: null, error: 'Сетевая ошибка: $e');
     }
   }
 
-  Future<Map<String, dynamic>?> _callGemini(
+  Future<({Map<String, dynamic>? json, String? error})> _callGemini(
     String prompt,
     AppSettings settings,
   ) async {
-    final model =
-        settings.aiModel.trim().isEmpty ? 'gemini-2.5-flash' : settings.aiModel.trim();
+    final model = settings.aiModel.trim().isEmpty
+        ? AiProvider.gemini.defaultModel
+        : settings.aiModel.trim();
+    final apiKey = settings.aiApiKey.trim();
     final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${settings.aiApiKey.trim()}',
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
     );
     final response = await _client
         .post(
           uri,
-          headers: const {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           body: jsonEncode({
             'contents': [
               {
@@ -271,27 +291,53 @@ ${jsonEncode(ingredientNames)}
         )
         .timeout(const Duration(seconds: 25));
 
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      return null;
+      final apiErr = _extractApiErrorMessage(bodyText);
+      return (
+        json: null,
+        error: apiErr != null
+            ? 'HTTP ${response.statusCode}: $apiErr'
+            : 'HTTP ${response.statusCode} от Gemini API',
+      );
     }
 
-    final data = jsonDecode(
-      utf8.decode(response.bodyBytes, allowMalformed: true),
-    ) as Map<String, dynamic>;
+    final data = jsonDecode(bodyText) as Map<String, dynamic>;
     final candidates = data['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) return null;
+    if (candidates == null || candidates.isEmpty) {
+      return (json: null, error: 'Gemini вернул пустой список candidates');
+    }
     final parts = candidates.first['content']?['parts'] as List<dynamic>?;
-    if (parts == null || parts.isEmpty) return null;
-    final text = parts.first['text']?.toString() ?? '';
-    return _decodeJsonLoose(text);
+    if (parts == null || parts.isEmpty) {
+      return (json: null, error: 'Gemini вернул пустой ответ');
+    }
+
+    // В моделях Gemini 3.x первый part может быть thought-блоком — берём не-thought текст
+    final answerParts = <String>[];
+    for (final p in parts) {
+      if (p is Map && p['thought'] != true) {
+        final t = p['text']?.toString() ?? '';
+        if (t.trim().isNotEmpty) answerParts.add(t);
+      }
+    }
+    final text = answerParts.isNotEmpty
+        ? answerParts.join('\n')
+        : (parts.last is Map ? (parts.last as Map)['text']?.toString() ?? '' : '');
+
+    final parsed = _decodeJsonLoose(text);
+    if (parsed == null) {
+      return (json: null, error: 'Ответ модели не является валидным JSON');
+    }
+    return (json: parsed, error: null);
   }
 
-  Future<Map<String, dynamic>?> _callOpenAi(
+  Future<({Map<String, dynamic>? json, String? error})> _callOpenAi(
     String prompt,
     AppSettings settings,
   ) async {
-    final model =
-        settings.aiModel.trim().isEmpty ? 'gpt-4o-mini' : settings.aiModel.trim();
+    final model = settings.aiModel.trim().isEmpty
+        ? AiProvider.openai.defaultModel
+        : settings.aiModel.trim();
     final uri = Uri.parse('https://api.openai.com/v1/chat/completions');
     final response = await _client
         .post(
@@ -311,17 +357,43 @@ ${jsonEncode(ingredientNames)}
         )
         .timeout(const Duration(seconds: 25));
 
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      return null;
+      final apiErr = _extractApiErrorMessage(bodyText);
+      return (
+        json: null,
+        error: apiErr != null
+            ? 'HTTP ${response.statusCode}: $apiErr'
+            : 'HTTP ${response.statusCode} от OpenAI API',
+      );
     }
 
-    final data = jsonDecode(
-      utf8.decode(response.bodyBytes, allowMalformed: true),
-    ) as Map<String, dynamic>;
+    final data = jsonDecode(bodyText) as Map<String, dynamic>;
     final choices = data['choices'] as List<dynamic>?;
-    if (choices == null || choices.isEmpty) return null;
+    if (choices == null || choices.isEmpty) {
+      return (json: null, error: 'OpenAI вернул пустой список choices');
+    }
     final text = choices.first['message']?['content']?.toString() ?? '';
-    return _decodeJsonLoose(text);
+    final parsed = _decodeJsonLoose(text);
+    if (parsed == null) {
+      return (json: null, error: 'Ответ OpenAI не является валидным JSON');
+    }
+    return (json: parsed, error: null);
+  }
+
+  String? _extractApiErrorMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['error'] is Map) {
+        final err = decoded['error'] as Map;
+        final msg = err['message']?.toString().trim();
+        final status = err['status']?.toString().trim();
+        if (msg != null && msg.isNotEmpty) {
+          return status != null && status.isNotEmpty ? '$status — $msg' : msg;
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   Map<String, dynamic>? _decodeJsonLoose(String raw) {

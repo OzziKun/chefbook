@@ -419,7 +419,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: InputDecoration(
                             labelText: '${settings.aiProvider.label} API Key',
                             hintText: settings.aiProvider == AiProvider.gemini
-                                ? 'AIza...'
+                                ? 'AQ.... / AIza...'
                                 : 'sk-...',
                             suffixIcon: IconButton(
                               icon: Icon(
@@ -437,7 +437,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           controller: _modelCtrl,
                           decoration: InputDecoration(
                             labelText: s.aiModelLabel,
-                            hintText: 'gemini-2.5-flash / gpt-4o-mini',
+                            hintText: 'gemini-3.5-flash-lite / gpt-4o-mini',
                           ),
                         ),
                         const SizedBox(height: 12),

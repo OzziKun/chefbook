@@ -35,7 +35,7 @@ enum AiProvider {
   final String label;
 
   String get defaultModel =>
-      this == AiProvider.gemini ? 'gemini-2.5-flash' : 'gpt-4o-mini';
+      this == AiProvider.gemini ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini';
 
   static AiProvider fromString(String? value) {
     return AiProvider.values.firstWhere(
@@ -53,6 +53,9 @@ class AppSettings {
   static const String storageLocal = 'local';
   static const String storageGoogleDrive = 'google_drive';
   static const String storageICloud = 'icloud';
+
+  static const String defaultSearchProxyUrl =
+      'https://chefbook-search-proxy.ozzi181.workers.dev';
 
   final AppThemeMode themeMode;
   final String localeCode; // 'ru' | 'en'
@@ -83,7 +86,7 @@ class AppSettings {
     this.localeCode = 'ru',
     this.aiProvider = AiProvider.gemini,
     this.aiApiKey = '',
-    this.aiModel = 'gemini-2.5-flash',
+    this.aiModel = 'gemini-3.5-flash-lite',
     this.autoTranslateImports = true,
     this.autoCalculateNutritionWithAi = false,
     this.googleDriveFolderName = 'ChefBook',
@@ -101,7 +104,7 @@ class AppSettings {
     this.cookingMode = cookingModePro,
     this.storagePreference = storageLocal,
     this.developerModeEnabled = false,
-    this.searchProxyUrl,
+    this.searchProxyUrl = defaultSearchProxyUrl,
   });
 
   bool get hasAiKey => aiApiKey.trim().isNotEmpty;
@@ -243,12 +246,18 @@ class AppSettings {
     final provider = AiProvider.fromString(json['aiProvider']?.toString());
     final connectedEmail = json['connectedGoogleEmail']?.toString();
     final rawStorage = json['storagePreference']?.toString();
+    var aiModel = json['aiModel']?.toString() ?? provider.defaultModel;
+    if (provider == AiProvider.gemini && aiModel.trim() == 'gemini-2.5-flash') {
+      aiModel = provider.defaultModel;
+    }
+    final hasProxyField = json.containsKey('searchProxyUrl');
+    final rawProxy = json['searchProxyUrl']?.toString();
     return AppSettings(
       themeMode: AppThemeMode.fromString(json['themeMode']?.toString()),
       localeCode: normalizeLocaleCode(json['localeCode']?.toString()),
       aiProvider: provider,
       aiApiKey: json['aiApiKey']?.toString() ?? '',
-      aiModel: json['aiModel']?.toString() ?? provider.defaultModel,
+      aiModel: aiModel,
       autoTranslateImports: json['autoTranslateImports'] != false,
       autoCalculateNutritionWithAi:
           json['autoCalculateNutritionWithAi'] == true,
@@ -271,7 +280,7 @@ class AppSettings {
           ? normalizeStoragePreference(rawStorage)
           : (connectedEmail != null ? storageGoogleDrive : storageLocal),
       developerModeEnabled: json['developerModeEnabled'] == true,
-      searchProxyUrl: json['searchProxyUrl']?.toString(),
+      searchProxyUrl: hasProxyField ? rawProxy : defaultSearchProxyUrl,
     );
   }
 }

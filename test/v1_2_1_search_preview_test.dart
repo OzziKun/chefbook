@@ -4,6 +4,7 @@ import 'package:chef_recipe_box/data/curated_search_catalog.dart';
 import 'package:chef_recipe_box/models/app_settings.dart';
 import 'package:chef_recipe_box/providers/app_provider.dart';
 import 'package:chef_recipe_box/screens/recipe_preview_screen.dart';
+import 'package:chef_recipe_box/services/ai_service.dart';
 import 'package:chef_recipe_box/services/recipe_search_service.dart';
 import 'package:chef_recipe_box/services/storage_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -179,7 +180,18 @@ void main() {
       expect(results.any((r) => r.sourceName == 'TheMealDB'), isTrue);
     });
 
-    test('AppSettings serializes and clears searchProxyUrl', () {
+    test('AppSettings defaults searchProxyUrl, migrates gemini-2.5-flash, and clears proxy', () {
+      const defaults = AppSettings();
+      expect(defaults.searchProxyUrl, AppSettings.defaultSearchProxyUrl);
+      expect(defaults.aiModel, 'gemini-3.5-flash-lite');
+
+      final migrated = AppSettings.fromJson({
+        'aiProvider': 'gemini',
+        'aiModel': 'gemini-2.5-flash',
+      });
+      expect(migrated.aiModel, 'gemini-3.5-flash-lite');
+      expect(migrated.searchProxyUrl, AppSettings.defaultSearchProxyUrl);
+
       const s = AppSettings(
         searchProxyUrl: 'https://chefbook-search-proxy.demo.workers.dev',
       );
@@ -190,6 +202,67 @@ void main() {
       final cleared = roundTrip.copyWith(clearSearchProxyUrl: true);
       expect(cleared.hasSearchProxy, isFalse);
       expect(cleared.searchProxyUrl, isNull);
+    });
+
+    test('AiService sends x-goog-api-key header, skips thought parts, and surfaces API errors',
+        () async {
+      String? capturedHeader;
+      String? capturedQuery;
+      final okClient = MockClient((request) async {
+        capturedHeader = request.headers['x-goog-api-key'];
+        capturedQuery = request.url.query;
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {'thought': true, 'text': 'Let me think about JSON...'},
+                      {'text': '{"status": "ok"}'},
+                    ],
+                  },
+                },
+              ],
+            }),
+          ),
+          200,
+        );
+      });
+
+      final aiOk = AiService(client: okClient);
+      final okMsg = await aiOk.testConnection(
+        const AppSettings(
+          aiProvider: AiProvider.gemini,
+          aiApiKey: 'AQ.TestAuthKey123',
+          aiModel: 'gemini-3.5-flash-lite',
+        ),
+      );
+      expect(capturedHeader, 'AQ.TestAuthKey123');
+      expect(capturedQuery, isEmpty);
+      expect(okMsg, contains('Подключение успешно'));
+
+      final errClient = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'error': {
+              'code': 400,
+              'status': 'FAILED_PRECONDITION',
+              'message': 'User location is not supported for the API use.',
+            },
+          }),
+          400,
+        );
+      });
+      final aiErr = AiService(client: errClient);
+      final errMsg = await aiErr.testConnection(
+        const AppSettings(
+          aiProvider: AiProvider.gemini,
+          aiApiKey: 'AQ.TestAuthKey123',
+        ),
+      );
+      expect(errMsg, contains('HTTP 400'));
+      expect(errMsg, contains('User location is not supported'));
     });
   });
 
