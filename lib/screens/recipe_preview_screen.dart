@@ -181,15 +181,12 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
       if (widget.item.sourceName == 'TheMealDB' &&
           widget.translateToRussian &&
           !_translatedOnce &&
-          provider.settings.hasAiKey) {
-        final translated = await provider.aiService.translateRecipe(
-          recipe: current,
-          settings: provider.settings,
-          targetLocale: provider.settings.localeCode,
-        );
-        if (translated != null) {
-          candidate = translated.copyWith(isImported: true);
-        }
+          UnitConverterService.needsTranslation(
+            current,
+            provider.settings.localeCode,
+          )) {
+        final translated = await provider.translateRecipeToAppLanguage(current);
+        candidate = translated.recipe.copyWith(isImported: true);
       }
       await provider.saveRecipe(candidate);
       toSave = candidate;

@@ -22,6 +22,7 @@ import '../models/recipe_card_payload.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
 import '../services/ai_service.dart';
+import '../services/free_translation_service.dart';
 import '../services/google_drive_sync_service.dart';
 import '../services/nutrition_service.dart';
 import '../services/recipe_importer_service.dart';
@@ -54,6 +55,7 @@ class AppProvider extends ChangeNotifier {
   final GoogleDriveSyncService driveSyncService;
   final TimerService timerService;
   final AiService aiService;
+  final FreeTranslationService freeTranslationService;
   final UpdateService updateService;
 
   bool _isReady = false;
@@ -109,6 +111,7 @@ class AppProvider extends ChangeNotifier {
   AppProvider({
     StorageRepository? storage,
     AiService? aiService,
+    FreeTranslationService? freeTranslationService,
     NutritionService? nutritionService,
     RecipeImporterService? importerService,
     RecipeSearchService? searchService,
@@ -118,6 +121,8 @@ class AppProvider extends ChangeNotifier {
     this.autoSyncDebounceDuration = const Duration(seconds: 4),
   })  : storage = storage ?? StorageRepository(),
         aiService = aiService ?? AiService(),
+        freeTranslationService =
+            freeTranslationService ?? FreeTranslationService(),
         nutritionService = nutritionService ?? NutritionService(aiService: aiService),
         importerService = importerService ?? RecipeImporterService(aiService: aiService),
         searchService = searchService ?? RecipeSearchService(),
@@ -1370,14 +1375,17 @@ class AppProvider extends ChangeNotifier {
     return imported;
   }
 
-  /// Перевести рецепт на текущий язык приложения (ИИ если подключён ключ, иначе офлайн-словарь ингредиентов)
+  /// Перевести рецепт на текущий язык приложения:
+  /// 1) ИИ (если подключён API-ключ),
+  /// 2) Бесплатный онлайн-перевод всей техкарты (название, описание, ингредиенты, заметки и шаги),
+  /// 3) Офлайн-словарь ингредиентов, единиц и заметок (если нет интернета).
   Future<({Recipe recipe, bool usedAi})> translateRecipeToAppLanguage(
     Recipe recipe, {
     bool saveToBook = false,
   }) async {
     final targetLocale = _settings.localeCode;
     Recipe? result;
-    var usedAi = false;
+    var translatedFully = false;
 
     if (_settings.hasAiKey) {
       try {
@@ -1386,7 +1394,17 @@ class AppProvider extends ChangeNotifier {
           settings: _settings,
           targetLocale: targetLocale,
         );
-        if (result != null) usedAi = true;
+        if (result != null) translatedFully = true;
+      } catch (_) {}
+    }
+
+    if (result == null) {
+      try {
+        result = await freeTranslationService.translateRecipe(
+          recipe,
+          targetLocale: targetLocale,
+        );
+        if (result != null) translatedFully = true;
       } catch (_) {}
     }
 
@@ -1399,7 +1417,7 @@ class AppProvider extends ChangeNotifier {
     if (saveToBook && getRecipeById(recipe.id) != null) {
       await saveRecipe(result);
     }
-    return (recipe: result, usedAi: usedAi);
+    return (recipe: result, usedAi: translatedFully);
   }
 
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================

@@ -1,14 +1,21 @@
+import 'dart:convert';
+
 import 'package:chef_recipe_box/data/nutrition_database.dart';
 import 'package:chef_recipe_box/data/seed_data.dart';
 import 'package:chef_recipe_box/models/app_settings.dart';
 import 'package:chef_recipe_box/models/backup_payload.dart';
 import 'package:chef_recipe_box/models/ingredient.dart';
+import 'package:chef_recipe_box/models/recipe.dart';
 import 'package:chef_recipe_box/models/recipe_card_payload.dart';
+import 'package:chef_recipe_box/models/recipe_step.dart';
 import 'package:chef_recipe_box/providers/app_provider.dart';
 import 'package:chef_recipe_box/screens/recipe_preview_screen.dart';
+import 'package:chef_recipe_box/services/free_translation_service.dart';
 import 'package:chef_recipe_box/services/nutrition_service.dart';
 import 'package:chef_recipe_box/services/unit_converter_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -206,6 +213,97 @@ void main() {
       expect(UnitConverterService.localizeUnit('ч.л.', 'en'), 'tsp');
       expect(UnitConverterService.localizeUnit('стакан', 'en'), 'cup');
       expect(UnitConverterService.localizeUnit('pinch', 'ru'), 'щепотка');
+    });
+
+    test('FreeTranslationService translates title, description, ingredients, notes, steps & tips without API key', () async {
+      final now = DateTime.now().toUtc();
+      final recipe = Recipe(
+        id: 'r_tr_1',
+        title: 'Брауни с цуккини',
+        description: 'Нежный шоколадный десерт',
+        servings: 4,
+        ingredients: const [
+          Ingredient(
+            id: 'i1',
+            name: 'Цуккини',
+            amount: 300,
+            unit: 'г',
+            note: 'натереть на крупной тёрке',
+            coldLossPercent: 12,
+          ),
+          Ingredient(
+            id: 'i2',
+            name: 'Соус мисо',
+            amount: 50,
+            unit: 'г',
+            note: 'для подачи',
+            subRecipeId: 'prep_miso',
+          ),
+        ],
+        steps: const [
+          RecipeStep(
+            id: 's1',
+            order: 1,
+            instruction: 'Смешать муку и какао, выпекать 25 минут при 180 °C.',
+            timerSeconds: 1500,
+            tip: 'Не открывайте духовку первые 15 минут',
+          ),
+        ],
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      final fakeMap = {
+        'Брауни с цуккини': 'Zucchini Brownies',
+        'Нежный шоколадный десерт': 'Tender chocolate dessert',
+        'Цуккини': 'Zucchini',
+        'натереть на крупной тёрке': 'coarsely grated',
+        'Соус мисо': 'Miso sauce',
+        'для подачи': 'for serving',
+        'Смешать муку и какао, выпекать 25 минут при 180 °C.':
+            'Mix flour and cocoa, bake 25 minutes at 180 °C.',
+        'Не открывайте духовку первые 15 минут':
+            'Do not open the oven for the first 15 minutes',
+      };
+
+      final mockClient = MockClient((req) async {
+        final q = req.url.queryParameters['q'] ?? '';
+        final parts = q.split('\n###\n');
+        final translated = parts.map((p) => fakeMap[p.trim()] ?? p).join('\n###\n');
+        final body = jsonEncode([
+          [
+            [translated, q, null, null, 1],
+          ],
+        ]);
+        return http.Response.bytes(
+          utf8.encode(body),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final svc = FreeTranslationService(client: mockClient);
+      final out = await svc.translateRecipe(recipe, targetLocale: 'en');
+      expect(out, isNotNull);
+      expect(out!.title, 'Zucchini Brownies');
+      expect(out.description, 'Tender chocolate dessert');
+      expect(out.ingredients[0].name, 'Zucchini');
+      expect(out.ingredients[0].unit, 'g');
+      expect(out.ingredients[0].note, 'coarsely grated');
+      expect(out.ingredients[0].coldLossPercent, 12);
+      expect(out.ingredients[1].note, 'for serving');
+      expect(out.ingredients[1].subRecipeId, 'prep_miso');
+      expect(out.steps[0].instruction, contains('Mix flour and cocoa'));
+      expect(out.steps[0].timerSeconds, 1500);
+      expect(out.steps[0].tip, contains('Do not open the oven'));
+
+      // Also verify offline note fallback translates common culinary notes
+      final offline = UnitConverterService.translateIngredientsOffline(
+        recipe,
+        targetLocale: 'en',
+      );
+      expect(offline.ingredients[1].note, 'for serving');
+      expect(offline.ingredients[0].note, contains('coarsely grated'));
     });
   });
 }
