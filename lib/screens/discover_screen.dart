@@ -149,8 +149,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     if (!context.mounted) return;
     setState(() => _savingId = null);
 
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
         content: Text(s.savedSnack(toSave.title)),
         action: SnackBarAction(
           label: s.open,

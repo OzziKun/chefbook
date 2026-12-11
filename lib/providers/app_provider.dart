@@ -1061,6 +1061,20 @@ class AppProvider extends ChangeNotifier {
 
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================
 
+  Map<String, dynamic> buildSafeSettingsMap() => {
+        'themeMode': _settings.themeMode.name,
+        'localeCode': _settings.localeCode,
+        'cookingMode': _settings.cookingMode,
+        'autoTranslateImports': _settings.autoTranslateImports,
+        'autoCalculateNutritionWithAi': _settings.autoCalculateNutritionWithAi,
+        'defaultGridView': _settings.defaultGridView,
+        'cookModeKeepScreenOn': _settings.cookModeKeepScreenOn,
+        'aiProvider': _settings.aiProvider.name,
+        'aiModel': _settings.aiModel,
+        if (_settings.searchProxyUrl != null)
+          'searchProxyUrl': _settings.searchProxyUrl,
+      };
+
   ChefBookBackupPayload buildBackupPayload() {
     return ChefBookBackupPayload(
       schemaVersion: StorageRepository.currentSchemaVersion,
@@ -1073,6 +1087,7 @@ class AppProvider extends ChangeNotifier {
       mealPlanEntries: _mealPlanEntries,
       notes: _notes,
       deletedIds: _deletedIds,
+      safeSettings: buildSafeSettingsMap(),
     );
   }
 
@@ -1220,6 +1235,39 @@ class AppProvider extends ChangeNotifier {
     _recipesSaveDebounce?.cancel();
     _hasPendingRecipesSave = false;
     await storage.saveFullPayload(payload);
+    final safe = payload.safeSettings;
+    if (safe != null && safe.isNotEmpty) {
+      final restoredProxy = safe['searchProxyUrl']?.toString();
+      _settings = _settings.copyWith(
+        themeMode: safe['themeMode'] != null
+            ? AppThemeMode.fromString(safe['themeMode']?.toString())
+            : null,
+        localeCode: safe['localeCode']?.toString(),
+        cookingMode: safe['cookingMode']?.toString(),
+        autoTranslateImports: safe['autoTranslateImports'] is bool
+            ? safe['autoTranslateImports'] as bool
+            : null,
+        autoCalculateNutritionWithAi:
+            safe['autoCalculateNutritionWithAi'] is bool
+                ? safe['autoCalculateNutritionWithAi'] as bool
+                : null,
+        defaultGridView: safe['defaultGridView'] is bool
+            ? safe['defaultGridView'] as bool
+            : null,
+        cookModeKeepScreenOn: safe['cookModeKeepScreenOn'] is bool
+            ? safe['cookModeKeepScreenOn'] as bool
+            : null,
+        aiProvider: safe['aiProvider'] != null
+            ? AiProvider.fromString(safe['aiProvider']?.toString())
+            : null,
+        aiModel: safe['aiModel']?.toString(),
+        searchProxyUrl: (restoredProxy != null && restoredProxy.trim().isNotEmpty)
+            ? restoredProxy.trim()
+            : null,
+      );
+      _isGridView = _settings.defaultGridView;
+      await storage.saveSettings(_settings);
+    }
     notifyListeners();
   }
 

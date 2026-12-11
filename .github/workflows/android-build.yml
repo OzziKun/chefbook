@@ -1,0 +1,63 @@
+name: Build Signed Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_note:
+        description: 'Release note / build label'
+        required: false
+        default: 'ChefBook Signed Android Release'
+
+jobs:
+  build_android:
+    name: Build Signed Android APK (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Restore permanent Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/chefbook-release.jks
+            cat > android/key.properties <<EOF
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyPassword=$ANDROID_KEY_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          storeFile=chefbook-release.jks
+          EOF
+          else
+            echo "Warning: ANDROID_KEYSTORE_BASE64 secret is empty; falling back to debug signing"
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Signed Release APK (arm64)
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/ChefBook-arm64-signed.apk
+
+      - name: Upload Signed Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChefBook-Android-APK
+          path: build/app/outputs/flutter-apk/ChefBook-arm64-signed.apk
+          retention-days: 30

@@ -257,6 +257,8 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> {
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            persist: false,
+            duration: const Duration(seconds: 4),
             behavior: SnackBarBehavior.floating,
             content: Text(s.shoppingDeletedSnack(item.name)),
             action: SnackBarAction(
@@ -320,6 +322,8 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> {
                 ScaffoldMessenger.of(context).clearSnackBars();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
+                    persist: false,
+                    duration: const Duration(seconds: 4),
                     behavior: SnackBarBehavior.floating,
                     content: Text(s.shoppingDeletedSnack(item.name)),
                     action: SnackBarAction(

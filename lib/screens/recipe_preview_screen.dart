@@ -124,8 +124,11 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
       _isSaving = false;
     });
 
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
         content: Text(s.savedSnack(toSave.title)),
         action: SnackBarAction(
           label: s.open,

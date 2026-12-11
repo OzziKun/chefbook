@@ -17,6 +17,7 @@ class ChefBookBackupPayload {
   final List<MealPlanEntry> mealPlanEntries;
   final List<ChefNote> notes;
   final Map<String, Map<String, String>> deletedIds;
+  final Map<String, dynamic>? safeSettings;
 
   const ChefBookBackupPayload({
     this.schemaVersion = 1,
@@ -29,6 +30,7 @@ class ChefBookBackupPayload {
     required this.mealPlanEntries,
     required this.notes,
     this.deletedIds = const {},
+    this.safeSettings,
   });
 
   Map<String, dynamic> toJson() => {
@@ -42,6 +44,8 @@ class ChefBookBackupPayload {
         'mealPlanEntries': mealPlanEntries.map((e) => e.toJson()).toList(),
         'notes': notes.map((e) => e.toJson()).toList(),
         'deletedIds': deletedIds,
+        if (safeSettings != null && safeSettings!.isNotEmpty)
+          'safeSettings': safeSettings,
       };
 
   factory ChefBookBackupPayload.fromJson(Map<String, dynamic> json) {
@@ -58,6 +62,10 @@ class ChefBookBackupPayload {
         }
       }
     }
+    final rawSafeSettings = json['safeSettings'];
+    final Map<String, dynamic>? parsedSafeSettings = rawSafeSettings is Map
+        ? Map<String, dynamic>.from(rawSafeSettings)
+        : null;
 
     return ChefBookBackupPayload(
       schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 1,
@@ -96,6 +104,7 @@ class ChefBookBackupPayload {
               .toList() ??
           const [],
       deletedIds: parsedDeleted,
+      safeSettings: parsedSafeSettings,
     );
   }
 }

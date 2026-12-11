@@ -71,6 +71,7 @@ class _HomeShellState extends State<HomeShell> {
         SystemSound.play(SystemSoundType.alert);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            persist: false,
             duration: const Duration(seconds: 6),
             behavior: SnackBarBehavior.floating,
             backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
@@ -210,8 +211,10 @@ class _HomeShellState extends State<HomeShell> {
               ),
               builder: (context, navState, _) => NavigationRail(
                 selectedIndex: _selectedIndex,
-                onDestinationSelected: (idx) =>
-                    setState(() => _selectedIndex = idx),
+                onDestinationSelected: (idx) {
+                  ScaffoldMessenger.of(context).clearSnackBars();
+                  setState(() => _selectedIndex = idx);
+                },
                 labelType: NavigationRailLabelType.all,
                 leading: Padding(
                   padding: const EdgeInsets.only(top: 10, bottom: 10),
@@ -343,8 +346,10 @@ class _HomeShellState extends State<HomeShell> {
                   selector: (_, p) => p.uncheckedShoppingCount,
                   builder: (context, shoppingBadge, _) => NavigationBar(
                     selectedIndex: _selectedIndex,
-                    onDestinationSelected: (idx) =>
-                        setState(() => _selectedIndex = idx),
+                    onDestinationSelected: (idx) {
+                      ScaffoldMessenger.of(context).clearSnackBars();
+                      setState(() => _selectedIndex = idx);
+                    },
                     destinations: [
                       NavigationDestination(
                         icon: const Icon(Icons.menu_book_outlined),

@@ -299,4 +299,43 @@ void main() {
     expect(provider.recipes.length, initialCount + 1);
     expect(find.text('Открыть в моей книге'), findsOneWidget);
   });
+
+  test('Backup exports non-secret safeSettings without leaking aiApiKey and restores them cleanly',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final provider = AppProvider(storage: StorageRepository());
+    await provider.initialize();
+    addTearDown(provider.dispose);
+
+    await provider.updateSettings(
+      provider.settings.copyWith(
+        themeMode: AppThemeMode.light,
+        localeCode: 'en',
+        cookingMode: AppSettings.cookingModeHome,
+        aiApiKey: 'AQ.SUPER_SECRET_KEY_MUST_NOT_LEAK',
+      ),
+    );
+
+    final exportedJson = provider.exportBackupJsonPretty();
+    expect(exportedJson, isNot(contains('SUPER_SECRET_KEY_MUST_NOT_LEAK')));
+    expect(exportedJson, contains('"safeSettings"'));
+    expect(exportedJson, contains('"cookingMode": "home"'));
+
+    // Simulate clean device with its own local AI key
+    await provider.updateSettings(
+      const AppSettings(
+        themeMode: AppThemeMode.dark,
+        localeCode: 'ru',
+        cookingMode: AppSettings.cookingModePro,
+        aiApiKey: 'AQ.DEVICE_LOCAL_KEY',
+      ),
+    );
+
+    final res = await provider.importBackupJson(exportedJson, merge: false);
+    expect(res.success, isTrue);
+    expect(provider.settings.themeMode, AppThemeMode.light);
+    expect(provider.settings.localeCode, 'en');
+    expect(provider.settings.cookingMode, AppSettings.cookingModeHome);
+    expect(provider.settings.aiApiKey, 'AQ.DEVICE_LOCAL_KEY');
+  });
 }

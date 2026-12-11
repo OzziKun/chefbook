@@ -685,8 +685,11 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
     if (!context.mounted) return;
     setState(() => _importingResultId = null);
 
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
         content: Text(s.importedSnack(finalRecipe.title)),
         action: SnackBarAction(
           label: s.open,

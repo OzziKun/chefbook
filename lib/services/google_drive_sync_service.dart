@@ -46,7 +46,7 @@ class GoogleDriveSyncService {
 
   static const String androidPackageId = 'com.chefbook.chef_recipe_box';
   static const String androidReleaseSha1 =
-      '02:02:A4:44:75:9A:08:F2:F5:44:BB:FC:FD:BC:B8:EB:17:7A:5D:A3';
+      'BC:A3:6A:C1:6D:99:B8:4E:08:7A:FD:3E:20:EE:0A:A1:97:F5:76:D8';
 
   /// Вход в Google-аккаунт (мягко обрабатывает отсутствие OAuth Client ID и ApiException 10)
   Future<({bool success, String? email, String message})> signIn(
@@ -287,6 +287,9 @@ class GoogleDriveSyncService {
       mealPlanEntries: mergedMealPlan,
       notes: mergedNotesMap.values.toList(),
       deletedIds: mergedDeleted,
+      safeSettings: remoteIsNewer
+          ? (remote.safeSettings ?? local.safeSettings)
+          : (local.safeSettings ?? remote.safeSettings),
     );
   }
 

@@ -36,9 +36,9 @@ void main() {
   });
 
   group('v1.2.0 Version, Settings & Locale Auto-Detection', () {
-    test('version constants match 1.2.2 (build 5)', () {
-      expect(UpdateService.currentVersion, '1.2.2');
-      expect(UpdateService.currentBuildNumber, 5);
+    test('version constants match 1.2.3 (build 6)', () {
+      expect(UpdateService.currentVersion, '1.2.3');
+      expect(UpdateService.currentBuildNumber, 6);
     });
 
     test('detectLocaleForLanguageCode maps RU/UK/BE/KK -> ru and others -> en', () {
@@ -679,7 +679,7 @@ void main() {
       expect(find.text('com.chefbook.chef_recipe_box'), findsOneWidget);
       expect(find.text('Release Keystore SHA-1'), findsOneWidget);
       expect(
-        find.text('02:02:A4:44:75:9A:08:F2:F5:44:BB:FC:FD:BC:B8:EB:17:7A:5D:A3'),
+        find.text('BC:A3:6A:C1:6D:99:B8:4E:08:7A:FD:3E:20:EE:0A:A1:97:F5:76:D8'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
