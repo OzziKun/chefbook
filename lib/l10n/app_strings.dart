@@ -972,4 +972,12 @@ class AppStrings {
         'По этому запросу ничего не нашлось. Попробуйте другое слово или подключите свой прокси-поисковик в Настройках.',
         'Nothing found for this query. Try another keyword or configure your search proxy in Settings.',
       );
+
+  // ==================== v1.2.4: AUTO CLOUD SYNC ====================
+  String get autoSyncOnChangesTitle =>
+      t('Автосинхронизация после изменений', 'Auto-sync after changes');
+  String get autoSyncOnChangesSubtitle => t(
+        'Тихо обновлять бэкап в Google Диске через 4 сек после правки рецептов и заметок',
+        'Quietly update Google Drive backup 4s after editing recipes or notes',
+      );
 }

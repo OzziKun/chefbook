@@ -81,6 +81,12 @@ class AppProvider extends ChangeNotifier {
   Timer? _recipesSaveDebounce;
   bool _hasPendingRecipesSave = false;
 
+  // Тихая фоновая автосинхронизация с Google Drive (с дебаунсом)
+  final Duration autoSyncDebounceDuration;
+  Timer? _autoSyncDebounce;
+  bool _pendingAutoSync = false;
+  bool _didStartupSilentSync = false;
+
   // Фильтры и сортировка каталога рецептов
   String _searchQuery = '';
   String? _selectedCategoryId; // null = Все
@@ -105,6 +111,7 @@ class AppProvider extends ChangeNotifier {
     GoogleDriveSyncService? driveSyncService,
     TimerService? timerService,
     UpdateService? updateService,
+    this.autoSyncDebounceDuration = const Duration(seconds: 4),
   })  : storage = storage ?? StorageRepository(),
         aiService = aiService ?? AiService(),
         nutritionService = nutritionService ?? NutritionService(aiService: aiService),
@@ -384,6 +391,7 @@ class AppProvider extends ChangeNotifier {
   @override
   void dispose() {
     _recipesSaveDebounce?.cancel();
+    _autoSyncDebounce?.cancel();
     timerService.dispose();
     super.dispose();
   }
@@ -560,6 +568,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveRecipes(_recipes);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> deleteRecipe(String recipeId) async {
@@ -573,6 +582,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveMealPlan(_mealPlanEntries);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<Recipe> duplicateRecipe(Recipe original) async {
@@ -602,6 +612,7 @@ class AppProvider extends ChangeNotifier {
     _filteredRecipesCache = null;
     notifyListeners();
     _scheduleDebouncedRecipesSave();
+    _scheduleAutoSync();
   }
 
   Future<void> recordRecipeView(String recipeId) async {
@@ -730,6 +741,7 @@ class AppProvider extends ChangeNotifier {
     _deletedIds['categories']?.remove(category.id);
     await storage.saveCategories(_categories);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> deleteCategory(String categoryId) async {
@@ -742,6 +754,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveCategories(_categories);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> saveTag(RecipeTag tag) async {
@@ -754,6 +767,7 @@ class AppProvider extends ChangeNotifier {
     _deletedIds['tags']?.remove(tag.id);
     await storage.saveTags(_tags);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> deleteTag(String tagId) async {
@@ -765,6 +779,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveTags(_tags);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   // ==================== СПИСОК ПОКУПОК ====================
@@ -813,6 +828,7 @@ class AppProvider extends ChangeNotifier {
 
     await storage.saveShoppingItems(_shoppingItems);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<int> addIngredientsToShoppingList({
@@ -842,6 +858,7 @@ class AppProvider extends ChangeNotifier {
     );
     await storage.saveShoppingItems(_shoppingItems);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> updateShoppingItemAmount(String id, double amount, String unit) async {
@@ -850,6 +867,7 @@ class AppProvider extends ChangeNotifier {
     _shoppingItems[idx] = _shoppingItems[idx].copyWith(amount: amount, unit: unit);
     await storage.saveShoppingItems(_shoppingItems);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> removeShoppingItem(String id) async {
@@ -858,6 +876,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveShoppingItems(_shoppingItems);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> restoreShoppingItem(ShoppingItem item) async {
@@ -867,6 +886,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveShoppingItems(_shoppingItems);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> clearCheckedShoppingItems() async {
@@ -878,6 +898,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveShoppingItems(_shoppingItems);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   // ==================== КАЛЕНДАРЬ МЕНЮ ====================
@@ -897,6 +918,7 @@ class AppProvider extends ChangeNotifier {
     _deletedIds['mealPlan']?.remove(entry.id);
     await storage.saveMealPlan(_mealPlanEntries);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> removeMealPlanEntry(String id) async {
@@ -905,6 +927,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveMealPlan(_mealPlanEntries);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<int> sendMealPlanRangeToShopping(DateTime start, DateTime end) async {
@@ -940,6 +963,7 @@ class AppProvider extends ChangeNotifier {
     _deletedIds['notes']?.remove(updated.id);
     await storage.saveNotes(_notes);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> toggleNotePin(String id) async {
@@ -951,6 +975,7 @@ class AppProvider extends ChangeNotifier {
     );
     await storage.saveNotes(_notes);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   Future<void> deleteNote(String id) async {
@@ -959,6 +984,7 @@ class AppProvider extends ChangeNotifier {
     await storage.saveNotes(_notes);
     await storage.saveDeletedIds(_deletedIds);
     notifyListeners();
+    _scheduleAutoSync();
   }
 
   // ==================== ТАЙМЕРЫ (ДЕЛЕГАЦИЯ БЕЗ REBUILD APPPROVIDER) ====================
@@ -1149,6 +1175,36 @@ class AppProvider extends ChangeNotifier {
     }
   }
 
+  void _scheduleAutoSync() {
+    if (!_settings.autoSyncOnChanges) return;
+    if (_settings.connectedGoogleEmail == null ||
+        _settings.connectedGoogleEmail!.trim().isEmpty) {
+      return;
+    }
+    if (_settings.storagePreference != AppSettings.storageGoogleDrive) return;
+
+    _autoSyncDebounce?.cancel();
+    _autoSyncDebounce = Timer(autoSyncDebounceDuration, () {
+      unawaited(syncWithGoogleDrive(allowInteractiveSignIn: false));
+    });
+  }
+
+  /// Тихое восстановление Google-сессии и фоновая синхронизация 1 раз при запуске
+  Future<void> syncWithGoogleDriveSilentlyOnStartup() async {
+    if (_didStartupSilentSync) return;
+    _didStartupSilentSync = true;
+    if (!_settings.autoSyncOnChanges) return;
+    if (_settings.connectedGoogleEmail == null ||
+        _settings.connectedGoogleEmail!.trim().isEmpty) {
+      return;
+    }
+    if (_settings.storagePreference != AppSettings.storageGoogleDrive) return;
+
+    final silent = await driveSyncService.signInSilently(_settings);
+    if (!silent.success) return;
+    await syncWithGoogleDrive(allowInteractiveSignIn: false);
+  }
+
   Future<({bool success, String message})> signInGoogle() async {
     _isSyncing = true;
     notifyListeners();
@@ -1156,7 +1212,11 @@ class AppProvider extends ChangeNotifier {
       final res = await driveSyncService.signIn(_settings);
       if (res.success && res.email != null) {
         await updateSettings(
-          _settings.copyWith(connectedGoogleEmail: res.email),
+          _settings.copyWith(
+            connectedGoogleEmail: res.email,
+            storagePreference: AppSettings.storageGoogleDrive,
+            autoSyncOnChanges: true,
+          ),
         );
       }
       return (success: res.success, message: res.message);
@@ -1167,13 +1227,30 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> signOutGoogle() async {
+    _autoSyncDebounce?.cancel();
+    _pendingAutoSync = false;
     await driveSyncService.signOut();
     await updateSettings(
       _settings.copyWith(clearConnectedGoogleEmail: true),
     );
   }
 
-  Future<SyncResult> syncWithGoogleDrive() async {
+  Future<SyncResult> syncWithGoogleDrive({
+    bool allowInteractiveSignIn = true,
+  }) async {
+    if (_isSyncing) {
+      if (!allowInteractiveSignIn) {
+        _pendingAutoSync = true;
+      }
+      return SyncResult(
+        success: false,
+        message: _settings.isEnglish
+            ? 'Sync already in progress...'
+            : 'Синхронизация уже выполняется...',
+        timestamp: DateTime.now().toUtc(),
+      );
+    }
+    _autoSyncDebounce?.cancel();
     _isSyncing = true;
     notifyListeners();
     try {
@@ -1181,6 +1258,7 @@ class AppProvider extends ChangeNotifier {
       final result = await driveSyncService.syncWithDrive(
         localPayload: buildBackupPayload(),
         settings: _settings,
+        allowInteractiveSignIn: allowInteractiveSignIn,
       );
       if (result.success && result.mergedPayload != null) {
         await _applyPayload(result.mergedPayload!);
@@ -1201,6 +1279,10 @@ class AppProvider extends ChangeNotifier {
     } finally {
       _isSyncing = false;
       notifyListeners();
+      if (_pendingAutoSync) {
+        _pendingAutoSync = false;
+        _scheduleAutoSync();
+      }
     }
   }
 

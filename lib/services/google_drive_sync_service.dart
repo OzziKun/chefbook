@@ -107,6 +107,28 @@ class GoogleDriveSyncService {
     }
   }
 
+  /// Тихое восстановление ранее авторизованной Google-сессии (без всплывающего окна)
+  Future<({bool success, String? email})> signInSilently(
+    AppSettings settings,
+  ) async {
+    try {
+      if (kIsWeb &&
+          (settings.googleClientIdWeb == null ||
+              settings.googleClientIdWeb!.trim().isEmpty)) {
+        return (success: false, email: null);
+      }
+      _googleSignIn ??= _createSignIn(settings);
+      final account = await _googleSignIn!.signInSilently();
+      if (account == null) {
+        return (success: false, email: null);
+      }
+      _currentUser = account;
+      return (success: true, email: account.email);
+    } catch (_) {
+      return (success: false, email: null);
+    }
+  }
+
   Future<void> signOut() async {
     try {
       await _googleSignIn?.signOut();
@@ -118,17 +140,30 @@ class GoogleDriveSyncService {
   Future<SyncResult> syncWithDrive({
     required ChefBookBackupPayload localPayload,
     required AppSettings settings,
+    bool allowInteractiveSignIn = true,
   }) async {
     final now = DateTime.now().toUtc();
     try {
       if (_currentUser == null) {
-        final signInRes = await signIn(settings);
-        if (!signInRes.success || _currentUser == null) {
-          return SyncResult(
-            success: false,
-            message: signInRes.message,
-            timestamp: now,
-          );
+        final silentRes = await signInSilently(settings);
+        if (!silentRes.success || _currentUser == null) {
+          if (!allowInteractiveSignIn) {
+            return SyncResult(
+              success: false,
+              message: settings.isEnglish
+                  ? 'Google session expired — sign in again to sync'
+                  : 'Сессия Google истекла — войдите снова для синхронизации',
+              timestamp: now,
+            );
+          }
+          final signInRes = await signIn(settings);
+          if (!signInRes.success || _currentUser == null) {
+            return SyncResult(
+              success: false,
+              message: signInRes.message,
+              timestamp: now,
+            );
+          }
         }
       }
 
@@ -163,7 +198,7 @@ class GoogleDriveSyncService {
       }
 
       // 3. Загрузка объединённого снапшота обратно в Google Drive
-      final uploadedOk = await _uploadBackup(
+      final uploadRes = await _uploadBackup(
         payload: merged,
         existingFileId: existingFileId,
         folderId: folderId,
@@ -171,18 +206,22 @@ class GoogleDriveSyncService {
         authHeaders: authHeaders,
       );
 
-      if (!uploadedOk) {
+      if (!uploadRes.ok) {
+        final detail = uploadRes.error;
         return SyncResult(
           success: false,
-          message: 'Не удалось загрузить файл бэкапа на Google Диск',
+          message: detail != null && detail.isNotEmpty
+              ? 'Не удалось загрузить файл бэкапа на Google Диск ($detail)'
+              : 'Не удалось загрузить файл бэкапа на Google Диск',
           timestamp: now,
         );
       }
 
       return SyncResult(
         success: true,
-        message:
-            'Синхронизировано: ${merged.recipes.length} рец., ${merged.notes.length} заметок',
+        message: settings.isEnglish
+            ? 'Synced: ${merged.recipes.length} recipes, ${merged.notes.length} notes'
+            : 'Синхронизировано: ${merged.recipes.length} рец., ${merged.notes.length} заметок',
         recipesMerged: merged.recipes.length,
         notesMerged: merged.notes.length,
         timestamp: now,
@@ -419,7 +458,7 @@ class GoogleDriveSyncService {
     return null;
   }
 
-  Future<bool> _uploadBackup({
+  Future<({bool ok, String? error})> _uploadBackup({
     required ChefBookBackupPayload payload,
     required String? existingFileId,
     required String? folderId,
@@ -427,13 +466,13 @@ class GoogleDriveSyncService {
     required Map<String, String> authHeaders,
   }) async {
     const boundary = 'chefbook_drive_boundary_2026';
+    final parents = useAppData
+        ? const ['appDataFolder']
+        : (folderId != null ? [folderId] : const <String>[]);
     final metadata = <String, dynamic>{
       'name': backupFileName,
       'mimeType': 'application/json',
-      if (existingFileId == null)
-        'parents': useAppData
-            ? ['appDataFolder']
-            : (folderId != null ? [folderId] : []),
+      if (existingFileId == null && parents.isNotEmpty) 'parents': parents,
     };
 
     final jsonBody = jsonEncode(payload.toJson());
@@ -469,6 +508,30 @@ class GoogleDriveSyncService {
         body: utf8.encode(multipartBody),
       );
     }
-    return resp.statusCode >= 200 && resp.statusCode < 300;
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return (ok: true, error: null);
+    }
+    final detail = extractDriveErrorMessage(
+      utf8.decode(resp.bodyBytes, allowMalformed: true),
+    );
+    return (
+      ok: false,
+      error: detail != null
+          ? 'HTTP ${resp.statusCode}: $detail'
+          : 'HTTP ${resp.statusCode}',
+    );
+  }
+
+  /// Извлечь понятное сообщение об ошибке из JSON-ответа Google Drive API
+  static String? extractDriveErrorMessage(String rawBody) {
+    try {
+      final decoded = jsonDecode(rawBody);
+      if (decoded is Map && decoded['error'] is Map) {
+        final err = decoded['error'] as Map;
+        final msg = err['message']?.toString().trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      }
+    } catch (_) {}
+    return null;
   }
 }

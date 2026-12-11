@@ -111,6 +111,8 @@ class _HomeShellState extends State<HomeShell> {
       if (appProvider.settings.autoCheckUpdates) {
         unawaited(appProvider.checkForUpdates(silent: true));
       }
+      // Тихое восстановление Google-сессии и автосинхронизация при старте
+      unawaited(appProvider.syncWithGoogleDriveSilentlyOnStartup());
     });
   }
 

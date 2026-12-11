@@ -97,7 +97,7 @@ class AppSettings {
     this.lastSyncStatus,
     this.defaultGridView = true,
     this.cookModeKeepScreenOn = true,
-    this.autoSyncOnChanges = false,
+    this.autoSyncOnChanges = true,
     this.customUpdateManifestUrl,
     this.autoCheckUpdates = true,
     this.hasCompletedOnboarding = false,

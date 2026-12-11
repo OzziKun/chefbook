@@ -205,6 +205,28 @@ class SyncScreen extends StatelessWidget {
                                 label: Text(s.saveCopyToDriveFiles),
                               ),
                       ),
+                      if (settings.storagePreference ==
+                              AppSettings.storageGoogleDrive &&
+                          isGoogleConnected) ...[
+                        const SizedBox(height: 8),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          value: settings.autoSyncOnChanges,
+                          title: Text(
+                            s.autoSyncOnChangesTitle,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                          subtitle: Text(
+                            s.autoSyncOnChangesSubtitle,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          onChanged: (val) => provider.updateSettings(
+                            settings.copyWith(autoSyncOnChanges: val),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

@@ -2,9 +2,12 @@ import 'dart:convert';
 
 import 'package:chef_recipe_box/data/curated_search_catalog.dart';
 import 'package:chef_recipe_box/models/app_settings.dart';
+import 'package:chef_recipe_box/models/backup_payload.dart';
+import 'package:chef_recipe_box/models/recipe.dart';
 import 'package:chef_recipe_box/providers/app_provider.dart';
 import 'package:chef_recipe_box/screens/recipe_preview_screen.dart';
 import 'package:chef_recipe_box/services/ai_service.dart';
+import 'package:chef_recipe_box/services/google_drive_sync_service.dart';
 import 'package:chef_recipe_box/services/recipe_search_service.dart';
 import 'package:chef_recipe_box/services/storage_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -338,4 +341,79 @@ void main() {
     expect(provider.settings.cookingMode, AppSettings.cookingModeHome);
     expect(provider.settings.aiApiKey, 'AQ.DEVICE_LOCAL_KEY');
   });
+
+  test('v1.2.4 GoogleDriveSyncService extracts API errors and AppProvider debounces auto-sync',
+      () async {
+    expect(
+      GoogleDriveSyncService.extractDriveErrorMessage(
+        '{"error":{"code":403,"message":"Google Drive API has not been used in project"}}',
+      ),
+      'Google Drive API has not been used in project',
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final fakeDrive = _FakeDriveSyncService();
+    final provider = AppProvider(
+      storage: StorageRepository(),
+      driveSyncService: fakeDrive,
+      autoSyncDebounceDuration: const Duration(milliseconds: 40),
+    );
+    await provider.initialize();
+    addTearDown(provider.dispose);
+
+    await provider.updateSettings(
+      provider.settings.copyWith(
+        connectedGoogleEmail: 'chef@example.com',
+        storagePreference: AppSettings.storageGoogleDrive,
+        autoSyncOnChanges: true,
+      ),
+    );
+
+    final now = DateTime.now().toUtc();
+    await provider.saveRecipe(
+      Recipe(
+        id: 'auto_sync_r1',
+        title: 'Голубцы домашние',
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await provider.addShoppingItem(name: 'Капуста', amount: 1, unit: 'кг');
+
+    // Coalesced into a single silent background sync after debounce window
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(fakeDrive.syncCalls, 1);
+    expect(fakeDrive.lastAllowInteractive, isFalse);
+
+    // Turning auto-sync off suppresses further background syncs
+    await provider.updateSettings(
+      provider.settings.copyWith(autoSyncOnChanges: false),
+    );
+    await provider.addShoppingItem(name: 'Рис', amount: 200, unit: 'г');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(fakeDrive.syncCalls, 1);
+  });
+}
+
+class _FakeDriveSyncService extends GoogleDriveSyncService {
+  int syncCalls = 0;
+  bool? lastAllowInteractive;
+
+  @override
+  Future<SyncResult> syncWithDrive({
+    required ChefBookBackupPayload localPayload,
+    required AppSettings settings,
+    bool allowInteractiveSignIn = true,
+  }) async {
+    syncCalls++;
+    lastAllowInteractive = allowInteractiveSignIn;
+    return SyncResult(
+      success: true,
+      message: 'ok',
+      recipesMerged: localPayload.recipes.length,
+      notesMerged: localPayload.notes.length,
+      timestamp: DateTime.now().toUtc(),
+      mergedPayload: localPayload,
+    );
+  }
 }
