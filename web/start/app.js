@@ -36,6 +36,21 @@
       testItem2: 'Поиск блюд в интернете, предпросмотр и импорт по ссылке',
       testItem3: 'ТТК: пересчёт порций, заготовки (ПФ), КБЖУ и пошаговый режим с таймерами',
       testItem4: 'Сохранение/восстановление базы и синхронизацию с Google Диском (на Android)',
+      betaTitle: 'Доступ к синхронизации с Google Диском (Android)',
+      betaSub: 'Необязательно — само приложение работает сразу и без этого',
+      betaDesc: 'Пока ChefBook находится в закрытом бета-тесте, Google разрешает вход через аккаунт и автосинхронизацию рецептов с Google Диском только для одобренных тестировщиков. Оставьте ваш Gmail, чтобы мы включили вам облако.',
+      betaTiming: '<strong>Обратите внимание:</strong> Google не позволяет автоматизировать добавление тестировщиков — мы вносим почты в Google Console вручную, поэтому активация занимает немного времени (обычно в течение дня).',
+      betaEmailLabel: 'Ваш Google / Gmail адрес',
+      betaEmailPlaceholder: 'name@gmail.com',
+      betaNameLabel: 'Имя (необязательно)',
+      betaNamePlaceholder: 'Как к вам обращаться',
+      betaSubmitBtn: 'Запросить доступ к облаку',
+      betaSubmittingBtn: 'Отправляем...',
+      betaPrivacyHint: 'Используется только для списка тестеров Google, без спама.',
+      betaInvalidEmail: 'Пожалуйста, введите корректный адрес электронной почты (например, name@gmail.com).',
+      betaSuccess: 'Готово! Ваша почта записана. Как только мы добавим её вручную в список тестировщиков Google (обычно в течение дня), вход в Google Диск заработает.',
+      betaDuplicate: 'Эта почта уже есть в списке заявок — повторно отправлять не нужно. Мы скоро добавим её в Google Console.',
+      betaError: 'Не удалось отправить заявку. Попробуйте ещё раз чуть позже или просто напишите свой Gmail автору приложения.',
       footerNote: 'ChefBook · Тестовый релиз',
       copyPageLink: 'Скопировать ссылку',
       driveFolder: 'Папка с файлами',
@@ -75,12 +90,30 @@
       testItem2: 'Online recipe search, preview screen, and URL import',
       testItem3: 'Portion scaling, nested preps, nutrition calculation, and cook-mode timers',
       testItem4: 'Backup export/import and Google Drive auto-sync (on Android)',
+      betaTitle: 'Google Drive Sync Access (Android Beta)',
+      betaSub: 'Optional — the app and offline recipes work immediately without it',
+      betaDesc: 'While ChefBook is in closed beta, Google only allows Google Sign-In and Google Drive auto-sync for approved test accounts. Leave your Gmail below to get added.',
+      betaTiming: '<strong>Please note:</strong> Google does not allow automating test-user invites — we add emails to Google Console manually, so activation takes a little time (usually within a day).',
+      betaEmailLabel: 'Your Google / Gmail address',
+      betaEmailPlaceholder: 'name@gmail.com',
+      betaNameLabel: 'Name (optional)',
+      betaNamePlaceholder: 'Your name',
+      betaSubmitBtn: 'Request Drive sync access',
+      betaSubmittingBtn: 'Submitting...',
+      betaPrivacyHint: 'Used only for the Google tester allowlist. No spam.',
+      betaInvalidEmail: 'Please enter a valid email address (for example, name@gmail.com).',
+      betaSuccess: 'Done! Your email is saved. Once we manually add it to Google Console (usually within a day), Google Drive sign-in will work automatically.',
+      betaDuplicate: 'This email is already on our list — no need to submit again. We will enable it shortly.',
+      betaError: 'Could not submit your request right now. Please try again later or send your Gmail directly to the app author.',
       footerNote: 'ChefBook · Beta Release',
       copyPageLink: 'Copy link',
       driveFolder: 'Release folder',
       copiedToast: 'Link copied — paste into Safari or share with a friend',
     },
   };
+
+  const TESTER_ENDPOINT =
+    'https://script.google.com/macros/s/AKfycbw-64xdcklfZaITFhH37zT0UhIIO9sO5z7lOFaAJRgoogb2a054FIS64Fj0OUyoHVrKaw/exec';
 
   function detectPlatform() {
     const ua = navigator.userAgent || '';
@@ -98,17 +131,18 @@
     };
   }
 
+  let detectedPlatform = 'web';
+
   function applyPlatformHighlight() {
     const { platform, isInApp } = detectPlatform();
+    detectedPlatform = platform;
     const grid = document.getElementById('platforms-grid');
     const targetCard = document.getElementById(`card-${platform}`);
 
     if (targetCard && grid) {
       targetCard.classList.add('recommended');
-      // Move the matching device card to the top so testers see their button immediately
       grid.prepend(targetCard);
 
-      // Promote Web CTA to primary style when opened on Desktop
       if (platform === 'web') {
         const webBtn = document.getElementById('btn-web-open');
         const androidBtn = document.getElementById('btn-android-download');
@@ -122,7 +156,6 @@
         }
       }
 
-      // Auto-open the install guide on iOS so Home Screen steps are immediately visible
       if (platform === 'ios') {
         const iosDetails = document.getElementById('details-ios');
         if (iosDetails) iosDetails.open = true;
@@ -153,6 +186,11 @@
       if (key && dict[key]) el.innerHTML = dict[key];
     });
 
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-placeholder');
+      if (key && dict[key]) el.setAttribute('placeholder', dict[key]);
+    });
+
     document.querySelectorAll('.lang-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
     });
@@ -170,6 +208,65 @@
     toast.classList.add('visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('visible'), 2600);
+  }
+
+  function showFormStatus(type, message) {
+    const box = document.getElementById('beta-form-status');
+    if (!box) return;
+    box.className = `form-status visible ${type}`;
+    box.textContent = message;
+  }
+
+  async function handleBetaFormSubmit(event) {
+    event.preventDefault();
+    const dict = STRINGS[currentLang];
+    const emailInput = document.getElementById('tester-email');
+    const nameInput = document.getElementById('tester-name');
+    const submitBtn = document.getElementById('beta-submit-btn');
+    const submitLabel = submitBtn?.querySelector('span');
+
+    const email = (emailInput?.value || '').trim().toLowerCase();
+    const name = (nameInput?.value || '').trim();
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showFormStatus('error', dict.betaInvalidEmail);
+      emailInput?.focus();
+      return;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    if (submitLabel) submitLabel.textContent = dict.betaSubmittingBtn;
+
+    try {
+      const resp = await fetch(TESTER_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          email,
+          name,
+          platform: detectedPlatform,
+          lang: currentLang,
+        }),
+      });
+
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.ok) {
+        if (data.duplicate) {
+          showFormStatus('info', dict.betaDuplicate);
+        } else {
+          showFormStatus('success', dict.betaSuccess);
+          if (emailInput) emailInput.value = '';
+          if (nameInput) nameInput.value = '';
+        }
+      } else {
+        showFormStatus('error', dict.betaError);
+      }
+    } catch (_) {
+      showFormStatus('error', dict.betaError);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+      if (submitLabel) submitLabel.textContent = STRINGS[currentLang].betaSubmitBtn;
+    }
   }
 
   async function copyCurrentLink() {
@@ -191,17 +288,20 @@
   document.addEventListener('DOMContentLoaded', () => {
     applyPlatformHighlight();
 
-    // Pick initial language: saved preference > browser language (default RU)
     let saved = null;
     try {
       saved = localStorage.getItem('chefbook_start_lang');
     } catch (_) {}
-    const initialLang = saved === 'en' ? 'en' : 'ru';
+    const browserLang = (navigator.language || 'ru').toLowerCase().split('-')[0];
+    const ruFamily = ['ru', 'uk', 'be', 'kk'];
+    const autoLang = ruFamily.includes(browserLang) ? 'ru' : 'en';
+    const initialLang = saved === 'en' || saved === 'ru' ? saved : autoLang;
     setLanguage(initialLang);
 
     document.getElementById('lang-ru')?.addEventListener('click', () => setLanguage('ru'));
     document.getElementById('lang-en')?.addEventListener('click', () => setLanguage('en'));
     document.getElementById('btn-copy-page')?.addEventListener('click', copyCurrentLink);
     document.getElementById('inapp-copy-btn')?.addEventListener('click', copyCurrentLink);
+    document.getElementById('beta-email-form')?.addEventListener('submit', handleBetaFormSubmit);
   });
 })();

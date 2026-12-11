@@ -216,6 +216,67 @@
         </article>
       </section>
 
+      <section class="beta-access-card" id="beta-access" aria-labelledby="beta-access-heading">
+        <div class="beta-access-head">
+          <div class="beta-access-icon" aria-hidden="true">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 id="beta-access-heading" data-i18n="betaTitle">Доступ к синхронизации с Google Диском (Android)</h3>
+            <p class="beta-access-sub" data-i18n="betaSub">Необязательно — само приложение работает сразу и без этого</p>
+          </div>
+        </div>
+
+        <p class="beta-access-desc" data-i18n="betaDesc">
+          Пока ChefBook находится в закрытом бета-тесте, Google разрешает вход через аккаунт и автосинхронизацию рецептов с Google Диском только для одобренных тестировщиков. Оставьте ваш Gmail, чтобы мы включили вам облако.
+        </p>
+
+        <p class="beta-access-timing" data-i18n-html="betaTiming">
+          <strong>Обратите внимание:</strong> Google не позволяет автоматизировать добавление тестировщиков — мы вносим почты в Google Console вручную, поэтому активация занимает немного времени (обычно в течение дня).
+        </p>
+
+        <form class="beta-form" id="beta-email-form" novalidate>
+          <div class="beta-form-row">
+            <div class="field">
+              <label for="tester-email" data-i18n="betaEmailLabel">Ваш Google / Gmail адрес</label>
+              <input
+                type="email"
+                id="tester-email"
+                name="email"
+                autocomplete="email"
+                inputmode="email"
+                required
+                placeholder="name@gmail.com"
+                data-i18n-placeholder="betaEmailPlaceholder"
+              >
+            </div>
+            <div class="field">
+              <label for="tester-name" data-i18n="betaNameLabel">Имя (необязательно)</label>
+              <input
+                type="text"
+                id="tester-name"
+                name="name"
+                autocomplete="name"
+                maxlength="60"
+                placeholder="Как к вам обращаться"
+                data-i18n-placeholder="betaNamePlaceholder"
+              >
+            </div>
+          </div>
+
+          <div class="beta-form-actions">
+            <button type="submit" class="btn btn-primary" id="beta-submit-btn">
+              <span data-i18n="betaSubmitBtn">Запросить доступ к облаку</span>
+            </button>
+            <span class="beta-form-hint" data-i18n="betaPrivacyHint">Используется только для списка тестеров Google, без спама.</span>
+          </div>
+
+          <div class="form-status" id="beta-form-status" role="status" aria-live="polite"></div>
+        </form>
+      </section>
+
       <section class="test-guide" aria-labelledby="test-guide-heading">
         <h3 id="test-guide-heading" data-i18n="testTitle">Что особенно интересно проверить в тесте</h3>
         <ul class="check-list">
