@@ -10,13 +10,13 @@
       inappNotice: 'Вы открыли страницу внутри мессенджера. Для установки на iPhone или скачивания APK откройте эту ссылку в Safari или Chrome.',
       copyLink: 'Скопировать ссылку',
       recommended: 'Для вашего устройства',
-      androidMeta: 'Приложение APK · v1.2.4 · 22.9 МБ',
+      androidMeta: 'Приложение APK · v1.3.0 · 22.9 МБ',
       androidDesc: 'Полноценное нативное приложение для смартфонов и планшетов Android: быстрая работа офлайн, вход через Google Диск и автообновления внутри приложения.',
       androidBtn: 'Скачать APK',
       androidDriveBtn: 'Открыть на Google Диске',
       androidStepsTitle: 'Как установить APK за 1 минуту',
       androidStep1: 'Нажмите <strong>«Скачать APK»</strong> (если браузер предупредит — подтвердите «Всё равно скачать»).',
-      androidStep2: 'Откройте скачанный файл <strong>ChefBook-v1.2.4-arm64.apk</strong> из шторки уведомлений или папки «Загрузки».',
+      androidStep2: 'Откройте скачанный файл <strong>ChefBook-v1.3.0-arm64.apk</strong> из шторки уведомлений или папки «Загрузки».',
       androidStep3: 'Если Android попросит — включите <strong>«Разрешить установку из этого источника»</strong> и нажмите «Установить».',
       androidExtra: 'После установки новые версии можно обновлять прямо поверх старой без потери рецептов (через <strong>Облако и бэкап → Проверить обновления</strong>).',
       iosMeta: 'Веб-приложение (PWA) · Без App Store',
@@ -64,13 +64,13 @@
       inappNotice: 'You opened this page inside an in-app browser. To install on iPhone or download the APK smoothly, open this link in Safari or Chrome.',
       copyLink: 'Copy link',
       recommended: 'Best for your device',
-      androidMeta: 'Android APK · v1.2.4 · 22.9 MB',
+      androidMeta: 'Android APK · v1.3.0 · 22.9 MB',
       androidDesc: 'Full native Android app with fast offline access, Google Drive auto-sync, and built-in update checks.',
       androidBtn: 'Download APK',
       androidDriveBtn: 'Open in Google Drive',
       androidStepsTitle: 'How to install the APK in 1 minute',
       androidStep1: 'Tap <strong>“Download APK”</strong> (confirm “Download anyway” if your browser prompts).',
-      androidStep2: 'Open <strong>ChefBook-v1.2.4-arm64.apk</strong> from your notifications or Downloads folder.',
+      androidStep2: 'Open <strong>ChefBook-v1.3.0-arm64.apk</strong> from your notifications or Downloads folder.',
       androidStep3: 'If prompted, enable <strong>“Allow installs from this source”</strong> and tap Install.',
       androidExtra: 'Future updates install right on top without losing recipes (via <strong>Cloud & Backup → Check for updates</strong>).',
       iosMeta: 'Web App (PWA) · No App Store needed',
@@ -194,6 +194,11 @@
     document.querySelectorAll('.lang-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
     });
+
+    const appHref = `../?lang=${currentLang}`;
+    document.getElementById('btn-ios-open')?.setAttribute('href', appHref);
+    document.getElementById('btn-web-open')?.setAttribute('href', appHref);
+    document.querySelector('.brand-chip')?.setAttribute('href', appHref);
 
     try {
       localStorage.setItem('chefbook_start_lang', currentLang);

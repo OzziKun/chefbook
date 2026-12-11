@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
 import '../models/kitchen_timer.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/nutrition_info.dart';
@@ -16,7 +17,9 @@ import '../models/recipe.dart';
 import '../models/recipe_step.dart';
 import '../providers/app_provider.dart';
 import '../providers/timer_provider.dart';
+import '../services/unit_converter_service.dart';
 import '../theme/chef_theme.dart';
+import '../utils/file_export_helper.dart';
 import '../utils/formatters.dart';
 import '../widgets/active_timer_bar.dart';
 import '../widgets/macro_card.dart';
@@ -62,6 +65,8 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
   bool _cookMode = false;
   bool _homeMacrosExpanded = false;
   bool _initializedScale = false;
+  MeasurementSystem? _unitSystemOverride;
+  bool _isTranslating = false;
 
   @override
   void initState() {
@@ -214,7 +219,13 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                       SnackBar(content: Text(s.copyCreatedMsg(copy.title))),
                     );
                   } else if (value == 'share') {
-                    await _shareRecipeText(recipe, nutrition, s);
+                    await _showShareRecipeSheet(
+                      context,
+                      provider,
+                      recipe,
+                      nutrition,
+                      s,
+                    );
                   } else if (value == 'delete') {
                     final confirmed =
                         await _confirmDelete(context, recipe.title, s);
@@ -439,13 +450,73 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                             label: Text(s.toCalendar),
                           ),
                           OutlinedButton.icon(
-                            onPressed: () =>
-                                _shareRecipeText(recipe, nutrition, s),
+                            onPressed: () => _showShareRecipeSheet(
+                              context,
+                              provider,
+                              recipe,
+                              nutrition,
+                              s,
+                            ),
                             icon: const Icon(Icons.share_outlined, size: 18),
                             label: Text(s.share),
                           ),
                         ],
                       ),
+
+                      // Предложение перевести техкарту, если её язык отличается от языка приложения
+                      if (UnitConverterService.needsTranslation(
+                        recipe,
+                        s.localeCode,
+                      )) ...[
+                        const SizedBox(height: 12),
+                        Card(
+                          color: cs.secondaryContainer.withValues(alpha: 0.72),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.translate_rounded,
+                                  size: 20,
+                                  color: cs.onSecondaryContainer,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    s.translateBannerTitle,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: cs.onSecondaryContainer,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.tonal(
+                                  onPressed: _isTranslating
+                                      ? null
+                                      : () => _translateCurrentRecipe(
+                                            context,
+                                            provider,
+                                            recipe,
+                                            s,
+                                          ),
+                                  child: Text(
+                                    _isTranslating
+                                        ? s.translatingMsg
+                                        : s.translateToAppLangBtn,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
 
                       const SizedBox(height: 16),
 
@@ -900,21 +971,45 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
       (i) => provider.isIngredientChecked(recipe.id, i.id),
     );
 
+    final activeUnitSystem =
+        _unitSystemOverride ?? provider.settings.measurementSystem;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text(
-              s.ingredientsHeader(recipe.ingredients.length),
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                s.ingredientsHeader(recipe.ingredients.length),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
-            const Spacer(),
-            if (hasAnyChecked)
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.straighten_rounded, size: 15),
+              label: Text(
+                activeUnitSystem.isImperial
+                    ? s.unitsToggleImperial
+                    : s.unitsToggleMetric,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _unitSystemOverride = activeUnitSystem.isImperial
+                      ? MeasurementSystem.metric
+                      : MeasurementSystem.imperial;
+                });
+              },
+            ),
+            if (hasAnyChecked) ...[
+              const SizedBox(width: 4),
               TextButton(
                 onPressed: () => provider.clearCheckedIngredients(recipe.id),
                 child: Text(s.clearChecks),
               ),
+            ],
           ],
         ),
         const SizedBox(height: 8),
@@ -934,11 +1029,16 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                     final checked =
                         provider.isIngredientChecked(recipe.id, ing.id);
                     final scaledAmount = ing.amount * _scaleFactor;
-                    final amountText = ChefFormatters.formatAmount(
-                      scaledAmount,
-                      ing.unit,
+                    final converted = UnitConverterService.convertIngredient(
+                      ingredient: ing,
+                      scaledAmount: scaledAmount,
+                      targetSystem: activeUnitSystem,
                       localeCode: s.localeCode,
+                      nutritionService: provider.nutritionService,
                     );
+                    final amountText = converted.displayAmount.isEmpty
+                        ? converted.unit
+                        : '${converted.displayAmount} ${converted.unit}'.trim();
                     final subRecipe = ing.isSubRecipe
                         ? provider.getRecipeById(ing.subRecipeId!)
                         : null;
@@ -1224,7 +1324,14 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                     Opacity(
                       opacity: completed ? 0.55 : 1.0,
                       child: Text(
-                        step.instruction,
+                        UnitConverterService.convertStepTemperatures(
+                          step.instruction,
+                          _unitSystemOverride ??
+                              context
+                                  .read<AppProvider>()
+                                  .settings
+                                  .measurementSystem,
+                        ),
                         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                               fontSize: _cookMode ? 18 : 16,
                               decoration: completed
@@ -1859,6 +1966,128 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
       ..writeln()
       ..write('— ChefBook');
     return buf.toString();
+  }
+
+  Future<void> _translateCurrentRecipe(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    AppStrings s,
+  ) async {
+    if (_isTranslating) return;
+    setState(() => _isTranslating = true);
+    try {
+      final res = await provider.translateRecipeToAppLanguage(
+        recipe,
+        saveToBook: true,
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            res.usedAi ? s.translatedWithAiSnack : s.translatedOfflineSnack,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isTranslating = false);
+    }
+  }
+
+  Future<void> _showShareRecipeSheet(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    NutritionCalculationResult nutrition,
+    AppStrings s,
+  ) async {
+    final cs = Theme.of(context).colorScheme;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 10),
+                child: Text(
+                  s.shareSheetTitle,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              ),
+              Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: cs.primaryContainer,
+                    child: Icon(
+                      Icons.badge_outlined,
+                      color: cs.onPrimaryContainer,
+                    ),
+                  ),
+                  title: Text(s.shareChefCardTitle),
+                  subtitle: Text(s.shareChefCardSubtitle),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.pop(ctx, 'chefcard'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: cs.surfaceContainerHigh,
+                    child: Icon(Icons.notes_rounded, color: cs.onSurfaceVariant),
+                  ),
+                  title: Text(s.shareAsTextTitle),
+                  subtitle: Text(s.shareAsTextSubtitle),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.pop(ctx, 'text'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == 'chefcard') {
+      await _shareChefCard(context, provider, recipe, s);
+    } else if (choice == 'text') {
+      await _shareRecipeText(recipe, nutrition, s);
+    }
+  }
+
+  Future<void> _shareChefCard(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    AppStrings s,
+  ) async {
+    try {
+      final card = await provider.buildRecipeCardPayload(recipe);
+      final safeName = recipe.title
+          .trim()
+          .replaceAll(RegExp(r'[^\wа-яА-ЯёЁ\- ]+'), '')
+          .replaceAll(RegExp(r'\s+'), '_');
+      final filename =
+          '${safeName.isEmpty ? 'recipe' : safeName}_ChefBook.chefcard';
+      await exportJsonFile(
+        filename: filename,
+        jsonContent: card.toPrettyJson(),
+        shareText: s.chefCardShareCaption(recipe.title, card.displayChefName),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${s.isEn ? 'Share error' : 'Ошибка отправки'}: $e')),
+      );
+    }
   }
 
   Future<void> _shareRecipeText(

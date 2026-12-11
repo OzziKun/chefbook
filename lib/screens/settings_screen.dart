@@ -217,17 +217,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       ),
+                      const SizedBox(height: 16),
+                      Text(
+                        s.recipeViewModeTitle,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
                       const SizedBox(height: 10),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(s.defaultGridTitle),
-                        subtitle: Text(s.defaultGridSubtitle),
-                        value: settings.defaultGridView,
-                        onChanged: (v) {
-                          if (provider.isGridView != v) {
-                            provider.toggleGridView();
-                          }
-                        },
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<RecipeViewMode>(
+                          segments: [
+                            ButtonSegment(
+                              value: RecipeViewMode.grid,
+                              icon: const Icon(Icons.grid_view_rounded, size: 16),
+                              label: Text(s.viewModeGrid),
+                            ),
+                            ButtonSegment(
+                              value: RecipeViewMode.list,
+                              icon: const Icon(Icons.view_list_rounded, size: 16),
+                              label: Text(s.viewModeList),
+                            ),
+                            ButtonSegment(
+                              value: RecipeViewMode.compact,
+                              icon: const Icon(Icons.view_headline_rounded, size: 16),
+                              label: Text(s.viewModeCompact),
+                            ),
+                          ],
+                          selected: {settings.recipeViewMode},
+                          onSelectionChanged: (set) {
+                            provider.setRecipeViewMode(set.first);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        s.measurementSystemTitle,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<MeasurementSystem>(
+                          segments: [
+                            ButtonSegment(
+                              value: MeasurementSystem.metric,
+                              icon: const Icon(Icons.scale_rounded, size: 16),
+                              label: Text(s.metricLabel),
+                            ),
+                            ButtonSegment(
+                              value: MeasurementSystem.imperial,
+                              icon: const Icon(Icons.local_cafe_outlined, size: 16),
+                              label: Text(s.imperialLabel),
+                            ),
+                          ],
+                          selected: {settings.measurementSystem},
+                          onSelectionChanged: (set) {
+                            provider.setMeasurementSystem(set.first);
+                          },
+                        ),
                       ),
                     ],
                   ),
@@ -237,6 +284,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Card(
                 child: Column(
                   children: [
+                    ListTile(
+                      leading: Icon(Icons.badge_outlined, color: cs.primary),
+                      title: Text(s.chefNameTitle),
+                      subtitle: Text(
+                        provider.effectiveChefName.isNotEmpty
+                            ? provider.effectiveChefName
+                            : s.chefNameSubtitle,
+                      ),
+                      trailing: const Icon(Icons.edit_outlined, size: 19),
+                      onTap: () => _showChefNameDialog(context, provider, s),
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       leading: Icon(
                         Icons.cloud_done_outlined,
@@ -826,6 +885,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    ctrl.dispose();
+  }
+
+  Future<void> _showChefNameDialog(
+    BuildContext context,
+    AppProvider provider,
+    AppStrings s,
+  ) async {
+    final ctrl = TextEditingController(text: provider.settings.chefName);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.chefNameTitle),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: InputDecoration(
+            hintText: s.chefNameHint,
+            helperText: s.chefNameSubtitle,
+            helperMaxLines: 2,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await provider.setChefName(ctrl.text);
+    }
     ctrl.dispose();
   }
 }

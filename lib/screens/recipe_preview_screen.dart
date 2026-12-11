@@ -5,24 +5,52 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/curated_search_catalog.dart';
 import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
 import '../models/recipe.dart';
+import '../models/recipe_card_payload.dart';
 import '../providers/app_provider.dart';
+import '../services/unit_converter_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/recipe_cover.dart';
 import 'recipe_detail_screen.dart';
 import 'recipe_editor_screen.dart';
 
-/// Экран предпросмотра рецепта из «Обзора» или «Поиска в интернете» ДО добавления в книгу
+/// Экран предпросмотра рецепта из «Обзора», «Поиска в интернете» или полученной техкарты `.chefcard`
 class RecipePreviewScreen extends StatefulWidget {
   final RecipeSearchResult item;
   final bool translateToRussian;
+  final RecipeCardPayload? chefCard;
 
   const RecipePreviewScreen({
     super.key,
     required this.item,
     this.translateToRussian = true,
+    this.chefCard,
   });
+
+  factory RecipePreviewScreen.fromChefCard({
+    Key? key,
+    required RecipeCardPayload card,
+  }) {
+    return RecipePreviewScreen(
+      key: key,
+      chefCard: card,
+      translateToRussian: false,
+      item: RecipeSearchResult(
+        id: card.recipe.id.isNotEmpty ? card.recipe.id : 'chefcard_preview',
+        title: card.recipe.title,
+        subtitle: card.recipe.description,
+        sourceName: 'ChefBook Card',
+        sourceUrl: card.recipe.sourceUrl ?? '',
+        photoUrl: card.recipe.photoUrl,
+        estimatedMinutes: card.recipe.totalTimeMinutes > 0
+            ? card.recipe.totalTimeMinutes
+            : null,
+        prebuiltRecipe: card.recipe,
+      ),
+    );
+  }
 
   @override
   State<RecipePreviewScreen> createState() => _RecipePreviewScreenState();
@@ -32,12 +60,15 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
   Recipe? _recipe;
   bool _isLoading = false;
   bool _isSaving = false;
+  bool _isTranslating = false;
+  bool _translatedOnce = false;
+  MeasurementSystem? _unitSystemOverride;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    final prebuilt = widget.item.prebuiltRecipe;
+    final prebuilt = widget.chefCard?.recipe ?? widget.item.prebuiltRecipe;
     if (prebuilt != null) {
       _recipe = prebuilt;
     } else {
@@ -68,7 +99,36 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
     });
   }
 
+  Future<void> _translatePreview(AppProvider provider, AppStrings s) async {
+    final current = _recipe;
+    if (current == null || _isTranslating) return;
+    setState(() => _isTranslating = true);
+    try {
+      final res = await provider.translateRecipeToAppLanguage(current);
+      if (!mounted) return;
+      setState(() {
+        _recipe = res.recipe;
+        _translatedOnce = true;
+        _isTranslating = false;
+      });
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            res.usedAi ? s.translatedWithAiSnack : s.translatedOfflineSnack,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isTranslating = false);
+    }
+  }
+
   Recipe? _findExistingSaved(AppProvider provider, Recipe recipe) {
+    if (widget.chefCard != null) return null;
     final normTitle =
         recipe.title.trim().toLowerCase().replaceAll('ё', 'е');
     for (final existing in provider.recipes) {
@@ -104,20 +164,37 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
     HapticFeedback.selectionClick();
     setState(() => _isSaving = true);
 
-    Recipe toSave = current;
-    if (widget.item.sourceName == 'TheMealDB' &&
-        widget.translateToRussian &&
-        provider.settings.hasAiKey) {
-      final translated = await provider.aiService.translateRecipeToRussian(
+    late final Recipe toSave;
+    if (widget.chefCard != null) {
+      final updatedCard = RecipeCardPayload(
+        schemaVersion: widget.chefCard!.schemaVersion,
+        sharedByChef: widget.chefCard!.sharedByChef,
+        sharedAt: widget.chefCard!.sharedAt,
         recipe: current,
-        settings: provider.settings,
+        subRecipes: widget.chefCard!.subRecipes,
+        categories: widget.chefCard!.categories,
+        tags: widget.chefCard!.tags,
       );
-      if (translated != null) {
-        toSave = translated.copyWith(isImported: true);
+      toSave = await provider.importRecipeCard(updatedCard);
+    } else {
+      Recipe candidate = current;
+      if (widget.item.sourceName == 'TheMealDB' &&
+          widget.translateToRussian &&
+          !_translatedOnce &&
+          provider.settings.hasAiKey) {
+        final translated = await provider.aiService.translateRecipe(
+          recipe: current,
+          settings: provider.settings,
+          targetLocale: provider.settings.localeCode,
+        );
+        if (translated != null) {
+          candidate = translated.copyWith(isImported: true);
+        }
       }
+      await provider.saveRecipe(candidate);
+      toSave = candidate;
     }
 
-    await provider.saveRecipe(toSave);
     if (!mounted) return;
     setState(() {
       _recipe = toSave;
@@ -372,10 +449,107 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
     final totalMins = recipe.totalTimeMinutes > 0
         ? recipe.totalTimeMinutes
         : (widget.item.estimatedMinutes ?? 0);
+    final activeUnitSystem =
+        _unitSystemOverride ?? provider.settings.measurementSystem;
+    final showTranslateBanner = !_translatedOnce &&
+        UnitConverterService.needsTranslation(recipe, s.localeCode);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
+        // Приветственный баннер при открытии техкарты `.chefcard` от другого шефа
+        if (widget.chefCard != null) ...[
+          Card(
+            color: cs.primaryContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.restaurant_menu_rounded,
+                    color: cs.onPrimaryContainer,
+                    size: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.receivedChefCardGreeting(
+                            widget.chefCard!.displayChefName,
+                          ),
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    color: cs.onPrimaryContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                        ),
+                        if (widget.chefCard!.subRecipes.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            s.receivedChefCardSubRecipes(
+                              widget.chefCard!.subRecipes.length,
+                            ),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: cs.onPrimaryContainer
+                                          .withValues(alpha: 0.85),
+                                    ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // Плашка перевода, если язык рецепта отличается от языка приложения
+        if (showTranslateBanner) ...[
+          Card(
+            color: cs.secondaryContainer.withValues(alpha: 0.7),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.translate_rounded,
+                    size: 20,
+                    color: cs.onSecondaryContainer,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      s.translateBannerTitle,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: cs.onSecondaryContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: _isTranslating
+                        ? null
+                        : () => _translatePreview(provider, s),
+                    child: Text(
+                      _isTranslating
+                          ? s.translatingMsg
+                          : s.translateToAppLangBtn,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
         // Обложка с бейджем источника
         SizedBox(
           height: 220,
@@ -487,14 +661,39 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
           ],
         ),
 
-        // Ингредиенты
+        // Ингредиенты + переключатель г/cups
         const SizedBox(height: 18),
-        Text(
-          s.ingredientsHeader(recipe.ingredients.length),
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: cs.primary,
-                letterSpacing: 0.6,
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                s.ingredientsHeader(recipe.ingredients.length),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: cs.primary,
+                      letterSpacing: 0.6,
+                    ),
               ),
+            ),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              avatar: const Icon(Icons.straighten_rounded, size: 14),
+              label: Text(
+                activeUnitSystem.isImperial
+                    ? s.unitsToggleImperial
+                    : s.unitsToggleMetric,
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+              onPressed: () {
+                setState(() {
+                  _unitSystemOverride = activeUnitSystem.isImperial
+                      ? MeasurementSystem.metric
+                      : MeasurementSystem.imperial;
+                });
+              },
+            ),
+          ],
         ),
         const SizedBox(height: 8),
         if (recipe.ingredients.isEmpty)
@@ -516,55 +715,65 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
               child: Column(
                 children: [
                   for (var i = 0; i < recipe.ingredients.length; i++) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: cs.primary,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
+                    Builder(
+                      builder: (context) {
+                        final ing = recipe.ingredients[i];
+                        final converted = UnitConverterService.convertIngredient(
+                          ingredient: ing,
+                          scaledAmount: ing.amount,
+                          targetSystem: activeUnitSystem,
+                          localeCode: s.localeCode,
+                          nutritionService: provider.nutritionService,
+                        );
+                        final qtyLabel = [
+                          if (converted.displayAmount.isNotEmpty)
+                            converted.displayAmount,
+                          if (converted.unit.trim().isNotEmpty)
+                            converted.unit.trim(),
+                        ].join(' ');
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              recipe.ingredients[i].name,
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                          ),
-                          if (recipe.ingredients[i].amount > 0 ||
-                              recipe.ingredients[i].unit.trim().isNotEmpty) ...[
-                            const SizedBox(width: 10),
-                            Text(
-                              [
-                                if (recipe.ingredients[i].amount > 0)
-                                  ChefFormatters.formatNumber(
-                                    recipe.ingredients[i].amount,
-                                  ),
-                                if (recipe.ingredients[i].unit.trim().isNotEmpty)
-                                  recipe.ingredients[i].unit.trim(),
-                              ].join(' '),
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodyMedium
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.w600,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
                                     color: cs.primary,
+                                    shape: BoxShape.circle,
                                   ),
-                            ),
-                          ],
-                        ],
-                      ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  ing.name,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                              ),
+                              if (qtyLabel.isNotEmpty) ...[
+                                const SizedBox(width: 10),
+                                Text(
+                                  qtyLabel,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.primary,
+                                      ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
                     ),
                     if (i < recipe.ingredients.length - 1)
                       Divider(
@@ -637,7 +846,10 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            recipe.steps[i].instruction,
+                            UnitConverterService.convertStepTemperatures(
+                              recipe.steps[i].instruction,
+                              activeUnitSystem,
+                            ),
                             style: Theme.of(context).textTheme.bodyMedium,
                           ),
                           if (recipe.steps[i].timerSeconds != null &&

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/kitchen_timer.dart';
+import '../models/recipe_card_payload.dart';
 import '../providers/app_provider.dart';
 import '../providers/timer_provider.dart';
 import '../services/share_intent_service.dart';
@@ -21,14 +22,15 @@ import 'import_search_screen.dart';
 import 'notes_screen.dart';
 import 'nutrition_db_screen.dart';
 import 'recipe_editor_screen.dart';
+import 'recipe_preview_screen.dart';
 import 'recipes_screen.dart';
 import 'settings_screen.dart';
 import 'shopping_list_screen.dart';
 import 'sync_screen.dart';
 
-/// Корневая адаптивная оболочка ChefBook v1.2.0:
-/// 5 вкладок (Рецепты | Обзор | Покупки | Заметки | Календарь) в стабильном IndexedStack,
-/// Drawer (с переходом в Облако и бэкап), FAB «+ Добавить», ActiveTimerBar и Android Share Intent.
+/// Корневая адаптивная оболочка ChefBook v1.3.0:
+/// 5 вкладок с ленивой инициализацией (убирает микрофризы на старте),
+/// Drawer, FAB «+ Добавить», ActiveTimerBar, Android Share Intent и открытие `.chefcard`/`.chefbook`.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
 
@@ -43,21 +45,37 @@ class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
   StreamSubscription<KitchenTimer>? _timerDoneSub;
   StreamSubscription<String>? _shareIntentSub;
-  late final List<Widget> _pages;
+  StreamSubscription<String>? _shareFileSub;
+  Timer? _startupBgTimer;
+
+  // Ленивый массив вкладок: на первом кадре монтируется только вкладка 0 (Рецепты).
+  // Остальные экраны создаются при первом переходе на них и далее сохраняют состояние.
+  late final List<Widget?> _mountedPages;
+
+  Widget _buildTabAt(int idx) {
+    return switch (idx) {
+      0 => RecipesScreen(
+          onOpenDrawer: _openDrawer,
+          onAddPressed: () => _showAddActionSheet(context),
+        ),
+      1 => DiscoverScreen(onOpenDrawer: _openDrawer),
+      2 => ShoppingListScreen(onOpenDrawer: _openDrawer),
+      3 => NotesScreen(onOpenDrawer: _openDrawer),
+      _ => CalendarScreen(onOpenDrawer: _openDrawer),
+    };
+  }
+
+  void _selectTab(int idx) {
+    ScaffoldMessenger.of(context).clearSnackBars();
+    _mountedPages[idx] ??= _buildTabAt(idx);
+    setState(() => _selectedIndex = idx);
+  }
 
   @override
   void initState() {
     super.initState();
-    _pages = [
-      RecipesScreen(
-        onOpenDrawer: _openDrawer,
-        onAddPressed: () => _showAddActionSheet(context),
-      ),
-      DiscoverScreen(onOpenDrawer: _openDrawer),
-      ShoppingListScreen(onOpenDrawer: _openDrawer),
-      NotesScreen(onOpenDrawer: _openDrawer),
-      CalendarScreen(onOpenDrawer: _openDrawer),
-    ];
+    _mountedPages = List<Widget?>.filled(5, null);
+    _mountedPages[0] = _buildTabAt(0);
 
     _shareIntentService.initialize();
 
@@ -101,30 +119,66 @@ class _HomeShellState extends State<HomeShell> {
         );
       });
 
-      // Подписка на «Поделиться → ChefBook» (Android ACTION_SEND)
+      // Подписка на «Поделиться → ChefBook» и прямое открытие `.chefcard` / `.chefbook`
       _shareIntentSub =
           _shareIntentService.sharedTextStream.listen(_handleIncomingShare);
-      unawaited(_checkInitialShareIntent());
+      _shareFileSub =
+          _shareIntentService.sharedFileStream.listen(_handleIncomingFile);
+      unawaited(_checkInitialShareIntents());
 
-      // Тихая неблокирующая проверка обновлений 1 раз при запуске
-      final appProvider = context.read<AppProvider>();
-      if (appProvider.settings.autoCheckUpdates) {
-        unawaited(appProvider.checkForUpdates(silent: true));
-      }
-      // Тихое восстановление Google-сессии и автосинхронизация при старте
-      unawaited(appProvider.syncWithGoogleDriveSilentlyOnStartup());
+      // Отложенные фоновые задачи старта (+1.8 сек), чтобы первый кадр и скролл шли без микрофризов
+      _startupBgTimer = Timer(const Duration(milliseconds: 1800), () {
+        if (!mounted) return;
+        final appProvider = context.read<AppProvider>();
+        if (appProvider.settings.autoCheckUpdates) {
+          unawaited(appProvider.checkForUpdates(silent: true));
+        }
+        unawaited(appProvider.syncWithGoogleDriveSilentlyOnStartup());
+      });
     });
   }
 
-  Future<void> _checkInitialShareIntent() async {
-    final initial = await _shareIntentService.getInitialSharedText();
-    if (initial != null && mounted) {
-      _handleIncomingShare(initial);
+  Future<void> _checkInitialShareIntents() async {
+    final initialFile = await _shareIntentService.getInitialSharedFileContent();
+    if (initialFile != null && mounted) {
+      await _handleIncomingFile(initialFile);
+      return;
     }
+    final initialText = await _shareIntentService.getInitialSharedText();
+    if (initialText != null && mounted) {
+      _handleIncomingShare(initialText);
+    }
+  }
+
+  Future<void> _handleIncomingFile(String rawContent) async {
+    if (!mounted) return;
+    final card = RecipeCardPayload.tryParse(rawContent);
+    if (card != null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecipePreviewScreen.fromChefCard(card: card),
+        ),
+      );
+      return;
+    }
+
+    // Если открыт полный бэкап `.chefbook` / `.json`
+    final provider = context.read<AppProvider>();
+    final s = AppStrings.forCode(provider.settings.localeCode);
+    await SyncScreen.askFriendlyMergeAndImport(context, provider, rawContent, s);
   }
 
   void _handleIncomingShare(String sharedText) {
     if (!mounted) return;
+    final card = RecipeCardPayload.tryParse(sharedText);
+    if (card != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecipePreviewScreen.fromChefCard(card: card),
+        ),
+      );
+      return;
+    }
     final extractedUrl = ShareIntentService.extractFirstUrl(sharedText);
     if (extractedUrl != null) {
       Navigator.of(context).push(
@@ -151,8 +205,10 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _startupBgTimer?.cancel();
     _timerDoneSub?.cancel();
     _shareIntentSub?.cancel();
+    _shareFileSub?.cancel();
     _shareIntentService.dispose();
     super.dispose();
   }
@@ -213,10 +269,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
               builder: (context, navState, _) => NavigationRail(
                 selectedIndex: _selectedIndex,
-                onDestinationSelected: (idx) {
-                  ScaffoldMessenger.of(context).clearSnackBars();
-                  setState(() => _selectedIndex = idx);
-                },
+                onDestinationSelected: _selectTab,
                 labelType: NavigationRailLabelType.all,
                 leading: Padding(
                   padding: const EdgeInsets.only(top: 10, bottom: 10),
@@ -329,7 +382,10 @@ class _HomeShellState extends State<HomeShell> {
                 Expanded(
                   child: IndexedStack(
                     index: _selectedIndex,
-                    children: _pages,
+                    children: [
+                      for (var i = 0; i < _mountedPages.length; i++)
+                        _mountedPages[i] ?? const SizedBox.shrink(),
+                    ],
                   ),
                 ),
                 if (isWide) const ActiveTimerBar(),
@@ -348,10 +404,7 @@ class _HomeShellState extends State<HomeShell> {
                   selector: (_, p) => p.uncheckedShoppingCount,
                   builder: (context, shoppingBadge, _) => NavigationBar(
                     selectedIndex: _selectedIndex,
-                    onDestinationSelected: (idx) {
-                      ScaffoldMessenger.of(context).clearSnackBars();
-                      setState(() => _selectedIndex = idx);
-                    },
+                    onDestinationSelected: _selectTab,
                     destinations: [
                       NavigationDestination(
                         icon: const Icon(Icons.menu_book_outlined),

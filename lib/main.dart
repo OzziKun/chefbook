@@ -18,13 +18,18 @@ Future<void> main() async {
   } catch (_) {}
 
   final systemLang = ui.PlatformDispatcher.instance.locale.languageCode;
+  final queryLang = Uri.base.queryParameters['lang']?.trim().toLowerCase();
   final appProvider = AppProvider();
   final timerProvider = TimerProvider(
     timerService: appProvider.timerService,
     storage: appProvider.storage,
   );
   await Future.wait([
-    appProvider.initialize(systemLanguageCode: systemLang),
+    appProvider.initialize(
+      systemLanguageCode: systemLang,
+      explicitLocaleOverride:
+          (queryLang == 'en' || queryLang == 'ru') ? queryLang : null,
+    ),
     timerProvider.initialize(),
   ]);
 

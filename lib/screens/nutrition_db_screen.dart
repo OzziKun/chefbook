@@ -34,7 +34,7 @@ class _NutritionDbScreenState extends State<NutritionDbScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          s.nutritionDbTitle(NutritionDatabase.entries.length + customMap.length),
+          s.nutritionDbTitle(NutritionDatabase.allEntries.length + customMap.length),
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(

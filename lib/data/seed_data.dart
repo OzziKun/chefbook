@@ -5,9 +5,29 @@ import '../models/meal_plan_entry.dart';
 import '../models/recipe.dart';
 import '../models/recipe_step.dart';
 import '../models/recipe_tag.dart';
+import '../models/shopping_item.dart';
+import 'seed_data_en.dart';
 
-/// Стартовые данные ChefBook (категории, теги, 8 техкарт включая 3 ЗАГОТОВКИ, заметки и календарь)
+/// Стартовые данные ChefBook (категории, теги, 9 техкарт включая фирменный Zucchini Brownies и 3 ЗАГОТОВКИ, заметки и календарь)
 abstract final class ChefSeedData {
+  static const Set<String> seedRecipeIds = {
+    'recipe_zucchini_brownies',
+    'prep_miso_glaze',
+    'prep_cheesecake_sauce',
+    'prep_crab_sauce',
+    'recipe_miso_eggplant',
+    'recipe_crazy_cake',
+    'recipe_salmon_sousvide',
+    'recipe_tom_yum',
+    'recipe_beef_tartare',
+  };
+
+  static const Set<String> seedNoteIds = {
+    'note_steaks_temp',
+    'note_shrinkage',
+    'note_menu_ideas',
+  };
+
   static const List<Category> categories = [
     Category(
       id: 'cat_prep',
@@ -78,9 +98,93 @@ abstract final class ChefSeedData {
     RecipeTag(id: 'tag_gf', name: 'Без глютена', colorValue: 0xFF818CF8),
   ];
 
-  static List<Recipe> buildSeedRecipes() {
+  static List<Recipe> buildSeedRecipes({String localeCode = 'ru'}) {
+    if (localeCode.toLowerCase() == 'en') {
+      return ChefSeedDataEn.buildSeedRecipes();
+    }
     final now = DateTime.now().toUtc();
     return [
+      // 0. Фирменный десерт: Zucchini Brownies (без глютена) с реальным фото автора
+      Recipe(
+        id: 'recipe_zucchini_brownies',
+        title: 'Zucchini Brownies (без глютена)',
+        description:
+            'Насыщенные, влажные шоколадные брауни с тёртым цуккини на безглютеновой муке — никто и не догадается о секретном ингредиенте! Подавать с шариком сливочного мороженого, свежими ягодами и фисташками.',
+        categoryIds: const ['cat_desserts', 'cat_bakery'],
+        tagIds: const ['tag_gf', 'tag_pastry', 'tag_chef'],
+        photoUrl: 'asset:assets/images/zucchini_brownies.jpg',
+        placeholderColorIndex: 3,
+        prepTimeMinutes: 10,
+        cookTimeMinutes: 30,
+        servings: 20,
+        isFavorite: true,
+        ingredients: const [
+          Ingredient(id: 'zb_1', name: 'Сахарный песок', amount: 450, unit: 'г'),
+          Ingredient(
+            id: 'zb_2',
+            name: 'Масло авокадо, рапсовое или растительное',
+            amount: 200,
+            unit: 'мл',
+          ),
+          Ingredient(id: 'zb_3', name: 'Безглютеновая мука', amount: 450, unit: 'г'),
+          Ingredient(id: 'zb_4', name: 'Несладкое какао', amount: 50, unit: 'г'),
+          Ingredient(
+            id: 'zb_5',
+            name: 'Цуккини',
+            amount: 600,
+            unit: 'г',
+            note: 'на тёрке, не отжимать',
+          ),
+          Ingredient(id: 'zb_6', name: 'Ванильный экстракт', amount: 20, unit: 'г'),
+          Ingredient(id: 'zb_7', name: 'Соль', amount: 5, unit: 'г'),
+          Ingredient(id: 'zb_8', name: 'Сода пищевая', amount: 10, unit: 'г'),
+          Ingredient(
+            id: 'zb_9',
+            name: 'Полусладкая шоколадная крошка',
+            amount: 200,
+            unit: 'г',
+            note: 'измельчить, часть оставить на посыпку',
+          ),
+        ],
+        steps: const [
+          RecipeStep(
+            id: 'zbs_1',
+            order: 1,
+            instruction:
+                'В стационарном миксере смешайте сахар, масло и безглютеновую муку, пока смесь не станет похожа на мокрый песок. На вид она будет сухой, и это нормально. Продолжая взбивать на низкой скорости, добавьте какао, тёртый цуккини, ванильный экстракт, соль и пищевую соду. Перемешайте до однородной влажной массы и вмешайте большую часть шоколадной крошки.',
+            timerSeconds: 600,
+          ),
+          RecipeStep(
+            id: 'zbs_2',
+            order: 2,
+            instruction:
+                'Разогрейте духовку до 175°C. Смажьте форму для выпечки размером 26×33 см кулинарным спреем или выстелите кулинарной бумагой и отставьте в сторону.',
+          ),
+          RecipeStep(
+            id: 'zbs_3',
+            order: 3,
+            instruction:
+                'Вылейте тесто для брауни в подготовленную форму и посыпьте оставшейся шоколадной крошкой. Выпекайте 28–32 минуты, пока зубочистка не будет выходить чистой, а брауни не застынут.',
+            timerSeconds: 1800,
+          ),
+          RecipeStep(
+            id: 'zbs_4',
+            order: 4,
+            instruction:
+                'Полностью остудите на решётке. Нарежьте брауни на аккуратные квадратики.',
+          ),
+          RecipeStep(
+            id: 'zbs_5',
+            order: 5,
+            instruction:
+                'Сервируйте с шариком мороженого, свежими ягодами и дроблёными фисташками.',
+          ),
+        ],
+        createdAt: now.subtract(const Duration(days: 1)),
+        updatedAt: now.subtract(const Duration(hours: 2)),
+        viewCount: 15,
+      ),
+
       // 1. ЗАГОТОВКА: Соус Мисо-глазурь (используется внутри «Баклажан мисо»)
       Recipe(
         id: 'prep_miso_glaze',
@@ -89,6 +193,7 @@ abstract final class ChefSeedData {
             'Базовая японская глазурь Дэнгаку на основе светлой пасты мисо, мирина и кунжутного масла. Хранится в холодильнике до 14 дней в герметичной гастроёмкости.',
         categoryIds: const ['cat_prep', 'cat_sauces'],
         tagIds: const ['tag_asia', 'tag_vegan', 'tag_fast'],
+        photoUrl: 'label:bottle:D9542A',
         placeholderColorIndex: 4, // Saffron Amber
         prepTimeMinutes: 5,
         cookTimeMinutes: 8,
@@ -553,7 +658,10 @@ abstract final class ChefSeedData {
     ];
   }
 
-  static List<ChefNote> buildSeedNotes() {
+  static List<ChefNote> buildSeedNotes({String localeCode = 'ru'}) {
+    if (localeCode.toLowerCase() == 'en') {
+      return ChefSeedDataEn.buildSeedNotes();
+    }
     final now = DateTime.now().toUtc();
     return [
       ChefNote(
@@ -595,7 +703,7 @@ abstract final class ChefSeedData {
             '1. Тартар из говядины + чипс из топинамбура\n'
             '2. Баклажан мисо с йогуртовым муссом\n'
             '3. Утиная грудка с пюре из пастернака и вишнёвым демигласом\n'
-            '4. Шоколадный пирог с тёплым соусом Чизкейк и морской солью Мальдон',
+            '4. Zucchini Brownies с шариком мороженого и фисташками',
         tag: 'Идеи меню',
         isPinned: false,
         colorIndex: 3,
@@ -605,7 +713,10 @@ abstract final class ChefSeedData {
     ];
   }
 
-  static List<MealPlanEntry> buildSeedMealPlan() {
+  static List<MealPlanEntry> buildSeedMealPlan({String localeCode = 'ru'}) {
+    if (localeCode.toLowerCase() == 'en') {
+      return ChefSeedDataEn.buildSeedMealPlan();
+    }
     final today = DateTime.now();
     final d0 = DateTime(today.year, today.month, today.day);
     final d1 = d0.add(const Duration(days: 1));
@@ -641,6 +752,41 @@ abstract final class ChefSeedData {
         recipeId: 'recipe_salmon_sousvide',
         servings: 2,
         note: 'Су-вид 50°C заранее',
+      ),
+    ];
+  }
+
+  static List<ShoppingItem> buildSeedShoppingItems({String localeCode = 'ru'}) {
+    if (localeCode.toLowerCase() == 'en') {
+      return ChefSeedDataEn.buildSeedShoppingItems();
+    }
+    return const [
+      ShoppingItem(
+        id: 'shop_seed_1',
+        name: 'Баклажан',
+        amount: 500,
+        unit: 'г',
+        category: 'Овощи и зелень',
+        recipeId: 'recipe_miso_eggplant',
+        recipeTitle: 'Баклажан мисо — карамелизированный',
+      ),
+      ShoppingItem(
+        id: 'shop_seed_2',
+        name: 'Креветки тигровые',
+        amount: 320,
+        unit: 'г',
+        category: 'Мясо и рыба',
+        recipeId: 'recipe_tom_yum',
+        recipeTitle: 'Том Ям с тигровыми креветками',
+      ),
+      ShoppingItem(
+        id: 'shop_seed_3',
+        name: 'Кокосовое молоко',
+        amount: 250,
+        unit: 'мл',
+        category: 'Бакалея и соусы',
+        recipeId: 'recipe_tom_yum',
+        recipeTitle: 'Том Ям с тигровыми креветками',
       ),
     ];
   }

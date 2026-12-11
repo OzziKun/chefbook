@@ -17,40 +17,59 @@ class AiService {
 
   AiService({http.Client? client}) : _client = client ?? http.Client();
 
-  /// Извлечь структурированный рецепт из текста/HTML (и перевести на русский)
+  /// Извлечь структурированный рецепт из текста/HTML (и перевести на целевой язык: 'ru' | 'en')
   Future<Recipe?> extractOrTranslateRecipe({
     required String rawContent,
     required AppSettings settings,
     String? sourceUrl,
     String? photoUrl,
     bool translateToRussian = true,
+    String? targetLocale,
   }) async {
     if (!settings.hasAiKey) return null;
 
+    final effectiveLocale = targetLocale != null
+        ? AppSettings.normalizeLocaleCode(targetLocale)
+        : (translateToRussian ? 'ru' : null);
+    final toRu = effectiveLocale == 'ru';
+    final toEn = effectiveLocale == 'en';
+
     final truncated =
         rawContent.length > 8000 ? rawContent.substring(0, 8000) : rawContent;
+
+    final langHint = toRu
+        ? ' (на русском)'
+        : (toEn ? ' (in English)' : '');
+    final translateRule = toRu
+        ? '- Переведи название, описание, ингредиенты, заметки и шаги на грамотный кулинарный русский язык.'
+        : (toEn
+            ? '- Translate title, description, ingredients, notes, and steps into natural, professional culinary English. Keep numeric amounts exact.'
+            : '');
+    final unitsRule = toEn
+        ? '- Keep units normalized as: g, kg, ml, L, pcs, tbsp, tsp, cup, clove, pinch, bunch, to taste.'
+        : '- Единицы измерения нормализуй в: г, кг, мл, л, шт, ст.л., ч.л., стакан, зубчик, щепотка, пучок, по вкусу.';
 
     final prompt = '''
 Ты профессиональный шеф-повар и парсер техкарт.
 Извлеки рецепт из текста ниже и верни СТРОГО валидный JSON-объект (без markdown-обёрток) по схеме:
 {
-  "title": "Название блюда${translateToRussian ? ' (на русском)' : ''}",
-  "description": "Краткое описание подачи и вкуса${translateToRussian ? ' (на русском)' : ''}",
+  "title": "Название блюда$langHint",
+  "description": "Краткое описание подачи и вкуса$langHint",
   "prepTimeMinutes": 15,
   "cookTimeMinutes": 30,
   "servings": 4,
   "isPrep": false,
   "ingredients": [
-    {"name": "Название продукта", "amount": 200, "unit": "г", "note": "опционально"}
+    {"name": "Название продукта", "amount": 200, "unit": "${toEn ? 'g' : 'г'}", "note": "опционально"}
   ],
   "steps": [
     {"instruction": "Текст шага", "timerSeconds": 600, "tip": "опциональный совет шефа"}
   ]
 }
 Правила:
-- Единицы измерения нормализуй в: г, кг, мл, л, шт, ст.л., ч.л., стакан, зубчик, щепотка, пучок, по вкусу.
+$unitsRule
 - Если в шаге есть время готовки/варки/запекания, укажи его в timerSeconds (целое число секунд), иначе null.
-${translateToRussian ? '- Переведи название, описание, ингредиенты и шаги на грамотный кулинарный русский язык.' : ''}
+$translateRule
 
 Исходный текст:
 $truncated
@@ -63,11 +82,12 @@ $truncated
     final rawIngredients = (jsonMap['ingredients'] as List<dynamic>?) ?? const [];
     final ingredients = rawIngredients.whereType<Map>().map((m) {
       final map = Map<String, dynamic>.from(m);
+      final rawUnit = map['unit']?.toString().trim() ?? (toEn ? 'g' : 'г');
       return Ingredient(
         id: _uuid.v4(),
-        name: map['name']?.toString().trim() ?? 'Ингредиент',
+        name: map['name']?.toString().trim() ?? (toEn ? 'Ingredient' : 'Ингредиент'),
         amount: (map['amount'] as num?)?.toDouble() ?? 0,
-        unit: IngredientParser.normalizeUnit(map['unit']?.toString() ?? 'г'),
+        unit: toEn ? rawUnit : IngredientParser.normalizeUnit(rawUnit),
         note: map['note']?.toString().trim().isEmpty == true
             ? null
             : map['note']?.toString().trim(),
@@ -114,7 +134,9 @@ $truncated
 
     return Recipe(
       id: _uuid.v4(),
-      title: title.isEmpty ? 'Импортированный рецепт' : title,
+      title: title.isEmpty
+          ? (toEn ? 'Imported recipe' : 'Импортированный рецепт')
+          : title,
       description: jsonMap['description']?.toString().trim() ?? '',
       photoUrl: photoUrl,
       placeholderColorIndex: title.hashCode.abs() % 6,
@@ -130,10 +152,11 @@ $truncated
     );
   }
 
-  /// Перевод уже распарсенного рецепта на русский язык
-  Future<Recipe?> translateRecipeToRussian({
+  /// Универсальный двусторонний перевод рецепта на целевой язык ('ru' | 'en')
+  Future<Recipe?> translateRecipe({
     required Recipe recipe,
     required AppSettings settings,
+    required String targetLocale,
   }) async {
     if (!settings.hasAiKey) return null;
 
@@ -143,11 +166,12 @@ $truncated
       'prepTimeMinutes': recipe.prepTimeMinutes,
       'cookTimeMinutes': recipe.cookTimeMinutes,
       'servings': recipe.servings,
+      'isPrep': recipe.isPrep,
       'ingredients': recipe.ingredients
           .map((e) => {'name': e.name, 'amount': e.amount, 'unit': e.unit, 'note': e.note})
           .toList(),
       'steps': recipe.steps
-          .map((s) => {'instruction': s.instruction, 'timerSeconds': s.timerSeconds})
+          .map((s) => {'instruction': s.instruction, 'timerSeconds': s.timerSeconds, 'tip': s.tip})
           .toList(),
     });
 
@@ -156,18 +180,56 @@ $truncated
       settings: settings,
       sourceUrl: recipe.sourceUrl,
       photoUrl: recipe.photoUrl,
-      translateToRussian: true,
+      translateToRussian: targetLocale == 'ru',
+      targetLocale: targetLocale,
     );
     if (translated == null) return null;
+
+    // Сохраняем ТТК-потери и subRecipeId по индексу, если количество ингредиентов совпало
+    final preservedIngredients = <Ingredient>[];
+    for (var i = 0; i < translated.ingredients.length; i++) {
+      final tIng = translated.ingredients[i];
+      if (i < recipe.ingredients.length) {
+        final orig = recipe.ingredients[i];
+        preservedIngredients.add(
+          tIng.copyWith(
+            id: orig.id,
+            subRecipeId: orig.subRecipeId,
+            coldLossPercent: orig.coldLossPercent,
+            hotLossPercent: orig.hotLossPercent,
+            nutritionPer100gOverride: orig.nutritionPer100gOverride,
+          ),
+        );
+      } else {
+        preservedIngredients.add(tIng);
+      }
+    }
 
     return translated.copyWith(
       id: recipe.id,
       categoryIds: recipe.categoryIds,
       tagIds: recipe.tagIds,
       photoBase64: recipe.photoBase64,
+      isFavorite: recipe.isFavorite,
+      isPrep: recipe.isPrep,
+      isImported: recipe.isImported,
+      targetYieldGrams: recipe.targetYieldGrams,
+      ingredients: preservedIngredients,
       manualNutritionOverride: recipe.manualNutritionOverride,
       createdAt: recipe.createdAt,
       updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// Перевод уже распарсенного рецепта на русский язык (обратная совместимость)
+  Future<Recipe?> translateRecipeToRussian({
+    required Recipe recipe,
+    required AppSettings settings,
+  }) {
+    return translateRecipe(
+      recipe: recipe,
+      settings: settings,
+      targetLocale: 'ru',
     );
   }
 

@@ -110,7 +110,7 @@ class NutritionService {
     if (normalized.isEmpty) return null;
 
     // 1. Точное совпадение
-    for (final entry in NutritionDatabase.entries) {
+    for (final entry in NutritionDatabase.allEntries) {
       if (normalizeName(entry.canonicalName) == normalized) return entry;
       for (final alias in entry.aliases) {
         if (normalizeName(alias) == normalized) return entry;
@@ -122,7 +122,7 @@ class NutritionService {
     NutritionDbEntry? bestMatch;
     int bestScore = 0;
 
-    for (final entry in NutritionDatabase.entries) {
+    for (final entry in NutritionDatabase.allEntries) {
       final candidates = [
         normalizeName(entry.canonicalName),
         ...entry.aliases.map(normalizeName),
@@ -157,7 +157,7 @@ class NutritionService {
   /// Поиск продуктов для автодополнения в редакторе и на экране «База продуктов»
   List<NutritionDbEntry> searchDatabase(String query, {String? category}) {
     final q = normalizeName(query);
-    return NutritionDatabase.entries.where((entry) {
+    return NutritionDatabase.allEntries.where((entry) {
       if (category != null && category.isNotEmpty && entry.category != category) {
         return false;
       }

@@ -79,29 +79,29 @@ void main() {
         expect(ChefFormatters.recipesCount(1, localeCode: 'en'), '1 recipe');
         expect(ChefFormatters.recipesCount(8, localeCode: 'en'), '8 recipes');
 
-        expect(find.text('8 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsOneWidget);
         expect(find.text('Баклажан мисо — карамелизированный'), findsOneWidget);
 
         // Filter by category chip ЗАГОТОВКИ -> 3 preps
         await tester.tap(find.widgetWithText(ChoiceChip, 'ЗАГОТОВКИ'));
         await tester.pumpAndSettle();
         expect(find.text('3 рецепта'), findsOneWidget);
-        expect(find.text('Соус Мисо-глазурь'), findsOneWidget);
+        expect(find.text('Соус Мисо-глазурь'), findsAtLeastNWidgets(1));
 
         // Reset category back to Все
-        await tester.tap(find.widgetWithText(ChoiceChip, 'Все (8)'));
+        await tester.tap(find.widgetWithText(ChoiceChip, 'Все (9)'));
         await tester.pumpAndSettle();
-        expect(find.text('8 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsOneWidget);
 
         // Toggle favorites filter
         await tester.tap(find.byTooltip('Только избранное'));
         await tester.pumpAndSettle();
-        expect(find.text('4 рецепта'), findsOneWidget);
+        expect(find.text('5 рецептов'), findsOneWidget);
 
         // Turn off favorites filter
         await tester.tap(find.byTooltip('Только избранное'));
         await tester.pumpAndSettle();
-        expect(find.text('8 рецептов'), findsOneWidget);
+        expect(find.text('9 рецептов'), findsOneWidget);
 
         // Search filter (wait for 140ms debounce)
         await tester.enterText(find.byType(TextField).first, 'Том Ям');
@@ -200,7 +200,7 @@ void main() {
         await tester.tap(prepBadge);
         await tester.pumpAndSettle();
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('Соус Мисо-глазурь'), findsOneWidget);
+        expect(find.text('Соус Мисо-глазурь'), findsAtLeastNWidgets(1));
         expect(find.textContaining('220 г'), findsWidgets);
 
         await tester.tap(find.byTooltip('Назад'));
@@ -232,7 +232,7 @@ void main() {
     testWidgets('creates and saves a new recipe via RecipeEditorScreen', (tester) async {
       final ctx = await _pumpChefBook(tester, surfaceSize: const Size(390, 844));
       final provider = ctx.app;
-      expect(provider.recipes.length, 8);
+      expect(provider.recipes.length, 9);
 
       await tester.tap(find.text('Добавить'));
       await tester.pumpAndSettle();
@@ -250,8 +250,8 @@ void main() {
       await tester.tap(find.text('Сохранить'));
       await tester.pumpAndSettle();
 
-      expect(provider.recipes.length, 9);
-      expect(find.text('9 рецептов'), findsOneWidget);
+      expect(provider.recipes.length, 10);
+      expect(find.text('10 рецептов'), findsOneWidget);
       expect(find.text('Ризотто с белыми грибами'), findsOneWidget);
     });
 
@@ -318,10 +318,10 @@ void main() {
           );
         }
 
-        expect(find.text('8 recipes'), findsOneWidget);
+        expect(find.text('9 recipes'), findsOneWidget);
 
         // 3. Open RecipeDetailScreen in EN and verify localized sections + scroll cleanly
-        await tester.tap(find.text('Баклажан мисо — карамелизированный'));
+        await tester.tap(find.text('Caramelized Miso Eggplant'));
         await tester.pumpAndSettle();
         await tester.pump(const Duration(milliseconds: 400));
 
@@ -370,7 +370,7 @@ void main() {
         }
 
         // Open RecipeDetailScreen on desktop in EN
-        await tester.tap(find.text('Баклажан мисо — карамелизированный'));
+        await tester.tap(find.text('Caramelized Miso Eggplant'));
         await tester.pumpAndSettle();
         await tester.pump(const Duration(milliseconds: 400));
 
@@ -427,7 +427,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Проверить обновления'), findsOneWidget);
-        expect(find.text('ChefBook v1.2.4'), findsOneWidget);
+        expect(find.text('ChefBook v1.3.0'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Switch locale to EN while on SyncScreen and verify zero jargon & zero overflow

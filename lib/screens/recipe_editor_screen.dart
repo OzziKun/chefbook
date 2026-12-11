@@ -260,6 +260,11 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                                   icon: const Icon(Icons.link_rounded, size: 18),
                                   label: Text(s.photoUrlBtn),
                                 ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _pickChefLabelCover(s),
+                                  icon: const Icon(Icons.liquor_rounded, size: 18),
+                                  label: Text(s.chefLabelCoverBtn),
+                                ),
                               ],
                             ),
                             const SizedBox(height: 12),
@@ -964,6 +969,146 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
           ),
         );
       }
+    }
+  }
+
+  Future<void> _pickChefLabelCover(AppStrings s) async {
+    const styles = [
+      ('bottle', Icons.liquor_rounded),
+      ('jar', Icons.inventory_2_rounded),
+      ('sauce', Icons.soup_kitchen_rounded),
+      ('pan', Icons.local_fire_department_rounded),
+      ('dessert', Icons.cake_rounded),
+      ('plate', Icons.dinner_dining_rounded),
+    ];
+    const palette = [
+      'D9542A', // Terracotta / Miso / Tomato
+      'F59E0B', // Mango / Saffron / Honey
+      'E11D48', // Crab / Chili / Berry
+      '0D9488', // Herb / Prep Teal
+      '4F46E5', // Indigo / Berry
+      '334155', // Soy / Espresso / Slate
+    ];
+
+    var selectedStyle = 'bottle';
+    var selectedHex = palette.first;
+    final currentUrl = _photoUrl ?? '';
+    if (currentUrl.startsWith('label:')) {
+      final parts = currentUrl.split(':');
+      if (parts.length >= 2) selectedStyle = parts[1];
+      if (parts.length >= 3) selectedHex = parts[2].replaceAll('#', '');
+    }
+
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final cs = Theme.of(ctx).colorScheme;
+          final spec = 'label:$selectedStyle:$selectedHex';
+          final preview = Recipe(
+            id: 'label_preview',
+            title: _titleCtrl.text.trim().isEmpty
+                ? (s.isEn ? 'Signature Sauce' : 'Фирменный соус')
+                : _titleCtrl.text.trim(),
+            photoUrl: spec,
+            isPrep: _isPrep,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          );
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.chefLabelCoverTitle,
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    s.chefLabelCoverSubtitle,
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: SizedBox(
+                      width: 150,
+                      height: 150,
+                      child: RecipeCover(
+                        recipe: preview,
+                        borderRadius:
+                            BorderRadius.circular(ChefTokens.radiusCard),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final st in styles)
+                        ChoiceChip(
+                          avatar: Icon(st.$2, size: 17),
+                          label: Text(st.$1),
+                          selected: selectedStyle == st.$1,
+                          onSelected: (_) =>
+                              setSheetState(() => selectedStyle = st.$1),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    children: [
+                      for (final hex in palette)
+                        GestureDetector(
+                          onTap: () => setSheetState(() => selectedHex = hex),
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: Color(int.parse('FF$hex', radix: 16)),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: selectedHex == hex
+                                    ? cs.onSurface
+                                    : Colors.transparent,
+                                width: 2.5,
+                              ),
+                            ),
+                            child: selectedHex == hex
+                                ? const Icon(Icons.check_rounded,
+                                    size: 18, color: Colors.white)
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, spec),
+                      child: Text(s.save),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (result != null && mounted) {
+      setState(() {
+        _photoUrl = result;
+        _photoBase64 = null;
+      });
     }
   }
 

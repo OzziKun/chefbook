@@ -45,6 +45,40 @@ enum AiProvider {
   }
 }
 
+enum RecipeViewMode {
+  grid,
+  list,
+  compact;
+
+  RecipeViewMode get next => switch (this) {
+        RecipeViewMode.grid => RecipeViewMode.list,
+        RecipeViewMode.list => RecipeViewMode.compact,
+        RecipeViewMode.compact => RecipeViewMode.grid,
+      };
+
+  static RecipeViewMode fromString(String? value, {bool fallbackGrid = true}) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    for (final mode in RecipeViewMode.values) {
+      if (mode.name == normalized) return mode;
+    }
+    return fallbackGrid ? RecipeViewMode.grid : RecipeViewMode.list;
+  }
+}
+
+enum MeasurementSystem {
+  metric,
+  imperial;
+
+  bool get isImperial => this == MeasurementSystem.imperial;
+
+  static MeasurementSystem fromString(String? value) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    return normalized == 'imperial'
+        ? MeasurementSystem.imperial
+        : MeasurementSystem.metric;
+  }
+}
+
 /// Настройки приложения ChefBook
 class AppSettings {
   static const String cookingModePro = 'pro';
@@ -71,6 +105,10 @@ class AppSettings {
   final DateTime? lastSyncAt;
   final String? lastSyncStatus;
   final bool defaultGridView;
+  final RecipeViewMode recipeViewMode;
+  final MeasurementSystem measurementSystem;
+  final String chefName;
+  final DateTime? settingsUpdatedAt;
   final bool cookModeKeepScreenOn;
   final bool autoSyncOnChanges;
   final String? customUpdateManifestUrl;
@@ -96,6 +134,10 @@ class AppSettings {
     this.lastSyncAt,
     this.lastSyncStatus,
     this.defaultGridView = true,
+    RecipeViewMode? recipeViewMode,
+    this.measurementSystem = MeasurementSystem.metric,
+    this.chefName = '',
+    this.settingsUpdatedAt,
     this.cookModeKeepScreenOn = true,
     this.autoSyncOnChanges = true,
     this.customUpdateManifestUrl,
@@ -105,7 +147,8 @@ class AppSettings {
     this.storagePreference = storageLocal,
     this.developerModeEnabled = false,
     this.searchProxyUrl = defaultSearchProxyUrl,
-  });
+  }) : recipeViewMode = recipeViewMode ??
+            (defaultGridView ? RecipeViewMode.grid : RecipeViewMode.list);
 
   bool get hasAiKey => aiApiKey.trim().isNotEmpty;
   bool get hasSearchProxy =>
@@ -156,6 +199,10 @@ class AppSettings {
     DateTime? lastSyncAt,
     String? lastSyncStatus,
     bool? defaultGridView,
+    RecipeViewMode? recipeViewMode,
+    MeasurementSystem? measurementSystem,
+    String? chefName,
+    DateTime? settingsUpdatedAt,
     bool? cookModeKeepScreenOn,
     bool? autoSyncOnChanges,
     String? customUpdateManifestUrl,
@@ -168,6 +215,10 @@ class AppSettings {
     String? searchProxyUrl,
     bool clearSearchProxyUrl = false,
   }) {
+    final nextViewMode = recipeViewMode ??
+        (defaultGridView != null
+            ? (defaultGridView ? RecipeViewMode.grid : RecipeViewMode.list)
+            : this.recipeViewMode);
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
       localeCode: localeCode != null
@@ -191,7 +242,11 @@ class AppSettings {
           : (connectedGoogleEmail ?? this.connectedGoogleEmail),
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       lastSyncStatus: lastSyncStatus ?? this.lastSyncStatus,
-      defaultGridView: defaultGridView ?? this.defaultGridView,
+      defaultGridView: nextViewMode == RecipeViewMode.grid,
+      recipeViewMode: nextViewMode,
+      measurementSystem: measurementSystem ?? this.measurementSystem,
+      chefName: chefName ?? this.chefName,
+      settingsUpdatedAt: settingsUpdatedAt ?? this.settingsUpdatedAt,
       cookModeKeepScreenOn: cookModeKeepScreenOn ?? this.cookModeKeepScreenOn,
       autoSyncOnChanges: autoSyncOnChanges ?? this.autoSyncOnChanges,
       customUpdateManifestUrl: clearCustomUpdateManifestUrl
@@ -229,7 +284,12 @@ class AppSettings {
         if (lastSyncAt != null)
           'lastSyncAt': lastSyncAt!.toUtc().toIso8601String(),
         if (lastSyncStatus != null) 'lastSyncStatus': lastSyncStatus,
-        'defaultGridView': defaultGridView,
+        'defaultGridView': recipeViewMode == RecipeViewMode.grid,
+        'recipeViewMode': recipeViewMode.name,
+        'measurementSystem': measurementSystem.name,
+        if (chefName.isNotEmpty) 'chefName': chefName,
+        if (settingsUpdatedAt != null)
+          'settingsUpdatedAt': settingsUpdatedAt!.toUtc().toIso8601String(),
         'cookModeKeepScreenOn': cookModeKeepScreenOn,
         'autoSyncOnChanges': autoSyncOnChanges,
         if (customUpdateManifestUrl != null)
@@ -252,6 +312,11 @@ class AppSettings {
     }
     final hasProxyField = json.containsKey('searchProxyUrl');
     final rawProxy = json['searchProxyUrl']?.toString();
+    final fallbackGrid = json['defaultGridView'] != false;
+    final parsedViewMode = RecipeViewMode.fromString(
+      json['recipeViewMode']?.toString(),
+      fallbackGrid: fallbackGrid,
+    );
     return AppSettings(
       themeMode: AppThemeMode.fromString(json['themeMode']?.toString()),
       localeCode: normalizeLocaleCode(json['localeCode']?.toString()),
@@ -269,7 +334,15 @@ class AppSettings {
       lastSyncAt:
           DateTime.tryParse(json['lastSyncAt']?.toString() ?? '')?.toUtc(),
       lastSyncStatus: json['lastSyncStatus']?.toString(),
-      defaultGridView: json['defaultGridView'] != false,
+      defaultGridView: parsedViewMode == RecipeViewMode.grid,
+      recipeViewMode: parsedViewMode,
+      measurementSystem: MeasurementSystem.fromString(
+        json['measurementSystem']?.toString(),
+      ),
+      chefName: json['chefName']?.toString() ?? '',
+      settingsUpdatedAt: DateTime.tryParse(
+        json['settingsUpdatedAt']?.toString() ?? '',
+      )?.toUtc(),
       cookModeKeepScreenOn: json['cookModeKeepScreenOn'] != false,
       autoSyncOnChanges: json['autoSyncOnChanges'] == true,
       customUpdateManifestUrl: json['customUpdateManifestUrl']?.toString(),

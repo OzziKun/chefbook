@@ -9,12 +9,14 @@ import 'package:provider/provider.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
 import '../models/backup_payload.dart';
+import '../models/recipe_card_payload.dart';
 import '../providers/app_provider.dart';
 import '../services/update_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/formatters.dart';
 import '../widgets/update_dialog.dart';
+import 'recipe_preview_screen.dart';
 
 /// Чистый экран «Облако и бэкап / Cloud & Backup» (Zero-Jargon UX):
 /// 1. Hero-карточка активного хранилища и статуса
@@ -542,6 +544,17 @@ class SyncScreen extends StatelessWidget {
     String rawJson,
     AppStrings s,
   ) async {
+    final chefCard = RecipeCardPayload.tryParse(rawJson);
+    if (chefCard != null) {
+      if (!context.mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RecipePreviewScreen.fromChefCard(card: chefCard),
+        ),
+      );
+      return;
+    }
+
     int fileRecipeCount = 0;
     try {
       final decoded = jsonDecode(rawJson);

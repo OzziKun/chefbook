@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show rootBundle;
+
 import '../models/nutrition_info.dart';
 
 /// Запись во встроенном справочнике КБЖУ продуктов
@@ -21,6 +25,27 @@ class NutritionDbEntry {
     this.tablespoonGrams,
     this.teaspoonGrams,
   });
+
+  factory NutritionDbEntry.fromCompactJson(Map<String, dynamic> json) {
+    return NutritionDbEntry(
+      canonicalName: json['n']?.toString() ?? '',
+      category: json['c']?.toString() ?? 'Другое',
+      aliases: (json['a'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      per100g: NutritionInfo(
+        calories: (json['k'] as num?)?.toDouble() ?? 0,
+        protein: (json['p'] as num?)?.toDouble() ?? 0,
+        fat: (json['f'] as num?)?.toDouble() ?? 0,
+        carbs: (json['cb'] as num?)?.toDouble() ?? 0,
+      ),
+      densityGPerMl: (json['d'] as num?)?.toDouble() ?? 1.0,
+      averagePieceGrams: (json['pg'] as num?)?.toDouble(),
+      tablespoonGrams: (json['tb'] as num?)?.toDouble(),
+      teaspoonGrams: (json['ts'] as num?)?.toDouble(),
+    );
+  }
 }
 
 /// Встроенный офлайн-справочник из 160+ продуктов (RU / EN)
@@ -1279,10 +1304,49 @@ abstract final class NutritionDatabase {
     ),
   ];
 
+  static List<NutritionDbEntry>? _extraEntries;
+  static List<NutritionDbEntry>? _combinedCache;
+  static Future<bool>? _loadFuture;
+
+  /// Полный список продуктов: базовые 181 + лениво подгруженные 243+ из assets/data/nutrition_db_extra.json
+  static List<NutritionDbEntry> get allEntries {
+    final extra = _extraEntries;
+    if (extra == null || extra.isEmpty) return entries;
+    return _combinedCache ??= List<NutritionDbEntry>.unmodifiable([
+      ...entries,
+      ...extra,
+    ]);
+  }
+
+  /// Лениво загружает расширенный справочник продуктов (420+ позиций) без блокировки старта приложения.
+  static Future<bool> ensureExtraLoaded() {
+    if (_extraEntries != null) return Future<bool>.value(false);
+    return _loadFuture ??= _loadExtraInternal();
+  }
+
+  static Future<bool> _loadExtraInternal() async {
+    try {
+      final raw = await rootBundle.loadString('assets/data/nutrition_db_extra.json');
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final parsed = decoded
+            .whereType<Map>()
+            .map((e) => NutritionDbEntry.fromCompactJson(Map<String, dynamic>.from(e)))
+            .where((e) => e.canonicalName.isNotEmpty)
+            .toList();
+        _extraEntries = parsed;
+        _combinedCache = null;
+        return parsed.isNotEmpty;
+      }
+    } catch (_) {}
+    _extraEntries = const [];
+    return false;
+  }
+
   static List<String> get categories {
     final seen = <String>{};
     final result = <String>[];
-    for (final e in entries) {
+    for (final e in allEntries) {
       if (seen.add(e.category)) {
         result.add(e.category);
       }

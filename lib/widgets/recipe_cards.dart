@@ -381,6 +381,150 @@ class RecipeListCard extends StatelessWidget {
   }
 }
 
+/// Компактная строка рецепта БЕЗ фото (3-й режим отображения: максимум рецептов на экране и ноль декодирования фото)
+class RecipeCompactTile extends StatelessWidget {
+  final Recipe recipe;
+  final String categorySubtitle;
+  final NutritionCalculationResult nutrition;
+  final VoidCallback onTap;
+  final VoidCallback onToggleFavorite;
+
+  const RecipeCompactTile({
+    super.key,
+    required this.recipe,
+    required this.categorySubtitle,
+    required this.nutrition,
+    required this.onTap,
+    required this.onToggleFavorite,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final sem = ChefSemanticColors.of(context);
+    final timeStr = ChefFormatters.formatDurationMinutes(
+      recipe.totalTimeMinutes,
+      localeCode: s.localeCode,
+    );
+    final kcal = nutrition.perServing.calories.round();
+    final accentColors = ChefCardGradients.byIndex(recipe.placeholderColorIndex).colors;
+
+    return RepaintBoundary(
+      child: Material(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+              border: Border.all(
+                color: cs.outlineVariant.withValues(alpha: 0.6),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: recipe.isPrep ? sem.prepBadge : accentColors.first,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          if (recipe.isPrep) ...[
+                            const PrepBadge(overlayStyle: false),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              recipe.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              categorySubtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          if (timeStr.isNotEmpty) ...[
+                            Text(' · ', style: Theme.of(context).textTheme.bodySmall),
+                            Icon(Icons.schedule_rounded,
+                                size: 12, color: cs.onSurfaceVariant),
+                            const SizedBox(width: 2),
+                            Text(
+                              timeStr,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    fontFeatures: ChefTextStyles.tabular,
+                                  ),
+                            ),
+                          ],
+                          if (kcal > 0) ...[
+                            Text(' · ', style: Theme.of(context).textTheme.bodySmall),
+                            Text(
+                              '$kcal ${s.kcalUnit}',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    fontFeatures: ChefTextStyles.tabular,
+                                  ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      recipe.isFavorite
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 19,
+                      color: recipe.isFavorite
+                          ? sem.favorite
+                          : cs.onSurfaceVariant,
+                    ),
+                    onPressed: onToggleFavorite,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MetaChip extends StatelessWidget {
   final IconData icon;
   final String text;

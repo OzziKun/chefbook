@@ -980,4 +980,90 @@ class AppStrings {
         'Тихо обновлять бэкап в Google Диске через 4 сек после правки рецептов и заметок',
         'Quietly update Google Drive backup 4s after editing recipes or notes',
       );
+
+  // ==================== v1.3.0: COMPACT VIEW, CHEFCARD, TRANSLATION & UNITS ====================
+  String get compactViewTooltip =>
+      t('Компактный список без фото', 'Compact list (no photos)');
+  String get recipeViewModeTitle =>
+      t('Отображение списка рецептов', 'Recipe list layout');
+  String get viewModeGrid => t('Сетка', 'Grid');
+  String get viewModeList => t('Список', 'List');
+  String get viewModeCompact => t('Без фото', 'Compact');
+
+  String get chefNameTitle =>
+      t('Имя шефа (подпись техкарт)', 'Chef name (for shared cards)');
+  String get chefNameSubtitle => t(
+        'Указывается при отправке техкарты коллегам (.chefcard)',
+        'Shown when colleagues open your shared .chefcard recipe',
+      );
+  String get chefNameHint => t('Например: Шеф Александр', 'e.g. Chef Alex');
+
+  String get measurementSystemTitle =>
+      t('Система мер по умолчанию', 'Default measurement system');
+  String get metricLabel => t('г / мл / °C', 'Metric (g / ml)');
+  String get imperialLabel => t('cups / oz / °F', 'US (cups / oz)');
+  String get unitsToggleMetric => t('г / мл', 'g / ml');
+  String get unitsToggleImperial => t('cups / oz', 'cups / oz');
+
+  String get shareSheetTitle => t('Поделиться рецептом', 'Share recipe');
+  String get shareChefCardTitle =>
+      t('Поделиться техкартой (.chefcard)', 'Share Tech Card (.chefcard)');
+  String get shareChefCardSubtitle => t(
+        'Файл с фото, граммовками, шагами и заготовками — открывается сразу в ChefBook',
+        'Includes photo, exact weights, steps & nested preps — opens directly in ChefBook',
+      );
+  String get shareAsTextTitle =>
+      t('Поделиться текстом', 'Share as plain text');
+  String get shareAsTextSubtitle => t(
+        'Удобно для отправки в любой чат, если у получателя нет приложения',
+        'Great for any messenger if the recipient does not have ChefBook',
+      );
+  String receivedChefCardGreeting(String chefName) => chefName.trim().isEmpty
+      ? t(
+          'Вы получили техкарту от Шефа. Приятного аппетита!',
+          'You received a recipe card from a Chef. Bon appétit!',
+        )
+      : t(
+          'Вы получили техкарту от Шефа «$chefName». Приятного аппетита!',
+          'You received a recipe card from Chef “$chefName”. Bon appétit!',
+        );
+  String receivedChefCardSubRecipes(int count) => t(
+        'В комплекте также $count вложенных заготовок (ПФ)',
+        'Also includes $count nested prep sub-recipe(s)',
+      );
+  String chefCardShareCaption(String title, String chefName) =>
+      chefName.trim().isEmpty
+          ? t(
+              'Техкарта «$title» из ChefBook — откройте файл в приложении ChefBook',
+              'Recipe card “$title” from ChefBook — open the file in ChefBook',
+            )
+          : t(
+              'Техкарта «$title» от Шефа $chefName — откройте файл в приложении ChefBook',
+              'Recipe card “$title” from Chef $chefName — open the file in ChefBook',
+            );
+
+  String get translateBannerTitle => t(
+        'Рецепт на другом языке',
+        'Recipe is in another language',
+      );
+  String get translateToAppLangBtn =>
+      t('Перевести на русский', 'Translate to English');
+  String get translatingMsg => t('Переводим...', 'Translating...');
+  String get translatedWithAiSnack => t(
+        'Рецепт полностью переведён с помощью ИИ',
+        'Recipe fully translated with AI',
+      );
+  String get translatedOfflineSnack => t(
+        'Ингредиенты и единицы переведены офлайн по словарю (подключите ИИ-ключ для перевода шагов)',
+        'Ingredients & units translated offline (connect an AI key to translate full steps)',
+      );
+
+  String get chefLabelCoverBtn =>
+      t('Шеф-этикетка (бутылочка)', 'Chef label (bottle)');
+  String get chefLabelCoverTitle =>
+      t('Стильная этикетка без фото', 'Offline Chef Label Cover');
+  String get chefLabelCoverSubtitle => t(
+        'Идеально для соусов, глазурей и заготовок — 0 КБ в бэкапе',
+        'Ideal for sauces, glazes, and preps — 0 KB backup size',
+      );
 }

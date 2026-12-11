@@ -292,6 +292,7 @@ void main() {
 
     // Preview shows recipe title, ingredients, and Save CTA without modifying recipes yet
     expect(find.text(item.prebuiltRecipe!.title), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Молоко 3.2%'), 120);
     expect(find.text('Молоко 3.2%'), findsOneWidget);
     expect(provider.recipes.length, initialCount);
 

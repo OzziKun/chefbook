@@ -75,9 +75,28 @@ class RecipeCover extends StatelessWidget {
       }
     }
 
-    if (recipe.photoUrl != null && recipe.photoUrl!.trim().isNotEmpty) {
+    final rawUrl = recipe.photoUrl?.trim();
+    if (rawUrl != null && rawUrl.isNotEmpty) {
+      if (rawUrl.startsWith('asset:')) {
+        final assetPath = rawUrl.substring('asset:'.length).trim();
+        if (assetPath.isNotEmpty) {
+          return Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            cacheWidth: cacheWidth,
+            errorBuilder: (_, _, _) => _buildGradientPlaceholder(),
+          );
+        }
+      }
+
+      if (rawUrl.startsWith('label:')) {
+        return _buildChefLabelCover(rawUrl);
+      }
+
       return Image.network(
-        recipe.photoUrl!.trim(),
+        rawUrl,
         fit: BoxFit.cover,
         width: double.infinity,
         height: double.infinity,
@@ -106,6 +125,89 @@ class RecipeCover extends StatelessWidget {
     }
 
     return _buildGradientPlaceholder();
+  }
+
+  /// Офлайн «Шеф-этикетка» (`label:<style>:<hexColor>`, 0 КБ в бэкапе)
+  Widget _buildChefLabelCover(String spec) {
+    final parts = spec.split(':');
+    final style = parts.length >= 2 ? parts[1].toLowerCase() : 'bottle';
+    final hexRaw = parts.length >= 3 ? parts[2].replaceAll('#', '') : 'D9542A';
+    final parsed = int.tryParse(
+          hexRaw.length == 6 ? 'FF$hexRaw' : hexRaw,
+          radix: 16,
+        ) ??
+        0xFFD9542A;
+    final baseColor = Color(parsed);
+    final darker = Color.lerp(baseColor, const Color(0xFF141418), 0.34) ?? baseColor;
+
+    final IconData vesselIcon = switch (style) {
+      'bottle' => Icons.liquor_rounded,
+      'jar' => Icons.inventory_2_rounded,
+      'sauce' => Icons.soup_kitchen_rounded,
+      'pan' => Icons.local_fire_department_rounded,
+      'dessert' => Icons.cake_rounded,
+      'plate' => Icons.dinner_dining_rounded,
+      _ => Icons.liquor_rounded,
+    };
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 110 || constraints.maxHeight < 110;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [baseColor, darker],
+            ),
+          ),
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 6 : 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    vesselIcon,
+                    size: compact ? 28 : (iconSize * 0.92).clamp(32.0, 56.0),
+                    color: Colors.white.withValues(alpha: 0.9),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFDFBF7).withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: const Color(0xFF1D1B20).withValues(alpha: 0.14),
+                        ),
+                      ),
+                      child: Text(
+                        recipe.title,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1D1B20),
+                          height: 1.15,
+                          letterSpacing: 0.1,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildGradientPlaceholder() {

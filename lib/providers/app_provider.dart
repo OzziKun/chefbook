@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' hide Category;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:uuid/uuid.dart';
 
+import '../data/nutrition_database.dart';
 import '../data/seed_data.dart';
 import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
@@ -16,6 +18,7 @@ import '../models/kitchen_timer.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
+import '../models/recipe_card_payload.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
 import '../services/ai_service.dart';
@@ -25,6 +28,7 @@ import '../services/recipe_importer_service.dart';
 import '../services/recipe_search_service.dart';
 import '../services/storage_repository.dart';
 import '../services/timer_service.dart';
+import '../services/unit_converter_service.dart';
 import '../services/update_service.dart';
 import '../utils/formatters.dart';
 
@@ -54,7 +58,7 @@ class AppProvider extends ChangeNotifier {
 
   bool _isReady = false;
   bool _isSyncing = false;
-  bool _isGridView = true;
+  RecipeViewMode _viewMode = RecipeViewMode.grid;
 
   // Проверка обновлений
   AppUpdateInfo? _availableUpdate;
@@ -125,7 +129,16 @@ class AppProvider extends ChangeNotifier {
 
   bool get isReady => _isReady;
   bool get isSyncing => _isSyncing;
-  bool get isGridView => _isGridView;
+  RecipeViewMode get recipeViewMode => _viewMode;
+  bool get isGridView => _viewMode == RecipeViewMode.grid;
+
+  String get effectiveChefName {
+    final explicit = _settings.chefName.trim();
+    if (explicit.isNotEmpty) return explicit;
+    final email = _settings.connectedGoogleEmail?.trim() ?? '';
+    if (email.contains('@')) return email.split('@').first;
+    return '';
+  }
 
   AppUpdateInfo? get availableUpdate => _availableUpdate;
   bool get isCheckingUpdate => _isCheckingUpdate;
@@ -301,10 +314,13 @@ class AppProvider extends ChangeNotifier {
 
   // ==================== ИНИЦИАЛИЗАЦИЯ ====================
 
-  Future<void> initialize({String? systemLanguageCode}) async {
+  Future<void> initialize({
+    String? systemLanguageCode,
+    String? explicitLocaleOverride,
+  }) async {
     final hasSavedSettings = await storage.hasStoredSettings();
     _settings = await storage.loadSettings();
-    _isGridView = _settings.defaultGridView;
+    _viewMode = _settings.recipeViewMode;
     _deletedIds = await storage.loadDeletedIds();
 
     final customNut = await storage.loadCustomNutrition();
@@ -312,50 +328,34 @@ class AppProvider extends ChangeNotifier {
 
     final initialized = await storage.isInitialized();
     if (!initialized) {
-      // Свежая установка: автоопределение языка ОС (если передан из main.dart)
-      if (!hasSavedSettings &&
+      // Свежая установка: приоритет ?lang= -> язык ОС (ru/uk/be/kk -> RU, остальные -> EN)
+      String? targetLocale;
+      if (explicitLocaleOverride != null &&
+          explicitLocaleOverride.trim().isNotEmpty) {
+        targetLocale = AppSettings.normalizeLocaleCode(explicitLocaleOverride);
+      } else if (!hasSavedSettings &&
           systemLanguageCode != null &&
           systemLanguageCode.trim().isNotEmpty) {
-        final detected =
+        targetLocale =
             AppSettings.detectLocaleForLanguageCode(systemLanguageCode);
-        _settings = _settings.copyWith(localeCode: detected);
+      }
+      if (targetLocale != null && targetLocale != _settings.localeCode) {
+        _settings = _settings.copyWith(
+          localeCode: targetLocale,
+          settingsUpdatedAt: DateTime.now().toUtc(),
+        );
         await storage.saveSettings(_settings);
       }
 
+      final seedLocale = _settings.localeCode;
       _categories = List<Category>.from(ChefSeedData.categories);
       _tags = List<RecipeTag>.from(ChefSeedData.tags);
-      _recipes = ChefSeedData.buildSeedRecipes();
-      _notes = ChefSeedData.buildSeedNotes();
-      _mealPlanEntries = ChefSeedData.buildSeedMealPlan();
-      _shoppingItems = [
-        const ShoppingItem(
-          id: 'shop_seed_1',
-          name: 'Баклажан',
-          amount: 500,
-          unit: 'г',
-          category: 'Овощи и зелень',
-          recipeId: 'recipe_miso_eggplant',
-          recipeTitle: 'Баклажан мисо — карамелизированный',
-        ),
-        const ShoppingItem(
-          id: 'shop_seed_2',
-          name: 'Креветки тигровые',
-          amount: 320,
-          unit: 'г',
-          category: 'Мясо и рыба',
-          recipeId: 'recipe_tom_yum',
-          recipeTitle: 'Том Ям с тигровыми креветками',
-        ),
-        const ShoppingItem(
-          id: 'shop_seed_3',
-          name: 'Кокосовое молоко',
-          amount: 250,
-          unit: 'мл',
-          category: 'Бакалея и соусы',
-          recipeId: 'recipe_tom_yum',
-          recipeTitle: 'Том Ям с тигровыми креветками',
-        ),
-      ];
+      _recipes = ChefSeedData.buildSeedRecipes(localeCode: seedLocale);
+      _notes = ChefSeedData.buildSeedNotes(localeCode: seedLocale);
+      _mealPlanEntries = ChefSeedData.buildSeedMealPlan(localeCode: seedLocale);
+      _shoppingItems = List<ShoppingItem>.from(
+        ChefSeedData.buildSeedShoppingItems(localeCode: seedLocale),
+      );
 
       await storage.saveCategories(_categories);
       await storage.saveTags(_tags);
@@ -365,7 +365,19 @@ class AppProvider extends ChangeNotifier {
       await storage.saveShoppingItems(_shoppingItems);
       await storage.markInitialized();
     } else {
-      // Существующая база (обновление с v1.1.0): не прерываем пользователя онбордингом
+      // Существующая база: применяем явный ?lang= только если он передан из /start/
+      if (explicitLocaleOverride != null &&
+          explicitLocaleOverride.trim().isNotEmpty) {
+        final forced = AppSettings.normalizeLocaleCode(explicitLocaleOverride);
+        if (forced != _settings.localeCode) {
+          _settings = _settings.copyWith(
+            localeCode: forced,
+            settingsUpdatedAt: DateTime.now().toUtc(),
+          );
+          await storage.saveSettings(_settings);
+        }
+      }
+
       if (!_settings.hasCompletedOnboarding) {
         _settings = _settings.copyWith(hasCompletedOnboarding: true);
         await storage.saveSettings(_settings);
@@ -386,10 +398,21 @@ class AppProvider extends ChangeNotifier {
     _invalidateRecipeCaches();
     _isReady = true;
     notifyListeners();
+
+    // Ленивая неблокирующая подгрузка расширенной базы КБЖУ после первого кадра
+    unawaited(NutritionDatabase.ensureExtraLoaded().then((loaded) {
+      if (loaded && !_disposed) {
+        _nutritionCache.clear();
+        notifyListeners();
+      }
+    }));
   }
+
+  bool _disposed = false;
 
   @override
   void dispose() {
+    _disposed = true;
     _recipesSaveDebounce?.cancel();
     _autoSyncDebounce?.cancel();
     timerService.dispose();
@@ -456,8 +479,23 @@ class AppProvider extends ChangeNotifier {
   }
 
   void toggleGridView() {
-    _isGridView = !_isGridView;
-    updateSettings(_settings.copyWith(defaultGridView: _isGridView));
+    cycleRecipeViewMode();
+  }
+
+  void cycleRecipeViewMode() {
+    setRecipeViewMode(_viewMode.next);
+  }
+
+  Future<void> setRecipeViewMode(RecipeViewMode mode) async {
+    if (_viewMode == mode && _settings.recipeViewMode == mode) return;
+    _viewMode = mode;
+    await updateSettings(
+      _settings.copyWith(
+        recipeViewMode: mode,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
   }
 
   void toggleOnlyFavorites() {
@@ -1027,23 +1065,123 @@ class AppProvider extends ChangeNotifier {
 
   // ==================== НАСТРОЙКИ, ТЕМА И ЯЗЫК ====================
 
-  Future<void> updateSettings(AppSettings updated) async {
-    _settings = updated;
+  Future<void> updateSettings(
+    AppSettings updated, {
+    bool syncToCloud = false,
+  }) async {
+    final safeChanged = updated.localeCode != _settings.localeCode ||
+        updated.themeMode != _settings.themeMode ||
+        updated.cookingMode != _settings.cookingMode ||
+        updated.recipeViewMode != _settings.recipeViewMode ||
+        updated.measurementSystem != _settings.measurementSystem ||
+        updated.chefName != _settings.chefName ||
+        updated.autoTranslateImports != _settings.autoTranslateImports ||
+        updated.autoCalculateNutritionWithAi !=
+            _settings.autoCalculateNutritionWithAi ||
+        updated.cookModeKeepScreenOn != _settings.cookModeKeepScreenOn ||
+        updated.aiProvider != _settings.aiProvider ||
+        updated.aiModel != _settings.aiModel ||
+        updated.searchProxyUrl != _settings.searchProxyUrl;
+
+    _settings = safeChanged
+        ? updated.copyWith(
+            settingsUpdatedAt: updated.settingsUpdatedAt ?? DateTime.now().toUtc(),
+          )
+        : updated;
+    _viewMode = _settings.recipeViewMode;
     await storage.saveSettings(_settings);
     notifyListeners();
+    if (syncToCloud || safeChanged) {
+      _scheduleAutoSync();
+    }
   }
 
   Future<void> toggleThemeQuick() async {
     final nextMode = _settings.themeMode == AppThemeMode.light
         ? AppThemeMode.dark
         : AppThemeMode.light;
-    await updateSettings(_settings.copyWith(themeMode: nextMode));
+    await updateSettings(
+      _settings.copyWith(
+        themeMode: nextMode,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
   }
 
   Future<void> setLocaleCode(String code) async {
     final normalized = AppSettings.normalizeLocaleCode(code);
     if (_settings.localeCode == normalized) return;
-    await updateSettings(_settings.copyWith(localeCode: normalized));
+    await updateSettings(
+      _settings.copyWith(
+        localeCode: normalized,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
+    await _relocalizeUntouchedSeedsIfNeeded(normalized);
+  }
+
+  /// Если база ещё содержит только исходные стартовые карточки (например, во время
+  /// онбординга или сразу после установки), переключает их на выбранный язык.
+  Future<void> _relocalizeUntouchedSeedsIfNeeded(String localeCode) async {
+    final onlySeedRecipes = _recipes.isNotEmpty &&
+        _recipes.every((r) => ChefSeedData.seedRecipeIds.contains(r.id));
+    final onlySeedNotes =
+        _notes.every((n) => ChefSeedData.seedNoteIds.contains(n.id));
+
+    if (!onlySeedRecipes && _settings.hasCompletedOnboarding) {
+      return;
+    }
+
+    var changed = false;
+    if (onlySeedRecipes) {
+      final localizedById = {
+        for (final r in ChefSeedData.buildSeedRecipes(localeCode: localeCode))
+          r.id: r,
+      };
+      _recipes = _recipes
+          .map((existing) => localizedById[existing.id] ?? existing)
+          .toList();
+      await storage.saveRecipes(_recipes);
+      changed = true;
+    }
+
+    if (onlySeedNotes && _notes.isNotEmpty) {
+      final localizedNotesById = {
+        for (final n in ChefSeedData.buildSeedNotes(localeCode: localeCode))
+          n.id: n,
+      };
+      _notes = _notes
+          .map((existing) => localizedNotesById[existing.id] ?? existing)
+          .toList();
+      await storage.saveNotes(_notes);
+      changed = true;
+    }
+
+    final onlySeedShopping = _shoppingItems.isNotEmpty &&
+        _shoppingItems.every((s) => s.id.startsWith('shop_seed_'));
+    if (onlySeedShopping) {
+      _shoppingItems = List<ShoppingItem>.from(
+        ChefSeedData.buildSeedShoppingItems(localeCode: localeCode),
+      );
+      await storage.saveShoppingItems(_shoppingItems);
+      changed = true;
+    }
+
+    final onlySeedPlan = _mealPlanEntries.isNotEmpty &&
+        _mealPlanEntries.every((m) => m.id.startsWith('mp_seed_'));
+    if (onlySeedPlan) {
+      _mealPlanEntries =
+          ChefSeedData.buildSeedMealPlan(localeCode: localeCode);
+      await storage.saveMealPlan(_mealPlanEntries);
+      changed = true;
+    }
+
+    if (changed) {
+      _invalidateRecipeCaches();
+      notifyListeners();
+    }
   }
 
   Future<void> toggleLocaleQuick() async {
@@ -1051,10 +1189,39 @@ class AppProvider extends ChangeNotifier {
     await setLocaleCode(next);
   }
 
+  Future<void> setMeasurementSystem(MeasurementSystem system) async {
+    if (_settings.measurementSystem == system) return;
+    await updateSettings(
+      _settings.copyWith(
+        measurementSystem: system,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
+  }
+
+  Future<void> setChefName(String name) async {
+    final cleaned = name.trim();
+    if (_settings.chefName == cleaned) return;
+    await updateSettings(
+      _settings.copyWith(
+        chefName: cleaned,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
+  }
+
   Future<void> setCookingMode(String mode) async {
     final normalized = AppSettings.normalizeCookingMode(mode);
     if (_settings.cookingMode == normalized) return;
-    await updateSettings(_settings.copyWith(cookingMode: normalized));
+    await updateSettings(
+      _settings.copyWith(
+        cookingMode: normalized,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
   }
 
   Future<void> setStoragePreference(String pref) async {
@@ -1074,15 +1241,165 @@ class AppProvider extends ChangeNotifier {
     String? storagePreference,
     String? cookingMode,
   }) async {
+    final nextLocale = localeCode != null
+        ? AppSettings.normalizeLocaleCode(localeCode)
+        : _settings.localeCode;
     await updateSettings(
       _settings.copyWith(
         hasCompletedOnboarding: true,
-        localeCode: localeCode,
+        localeCode: nextLocale,
         themeMode: themeMode,
         storagePreference: storagePreference,
         cookingMode: cookingMode,
+        settingsUpdatedAt: DateTime.now().toUtc(),
       ),
     );
+    await _relocalizeUntouchedSeedsIfNeeded(nextLocale);
+  }
+
+  // ==================== ТЕХКАРТА (.chefcard) И ПЕРЕВОД РЕЦЕПТОВ ====================
+
+  /// Собрать самодостаточную техкарту `.chefcard` (с фото, подписью шефа и вложенными ЗАГОТОВКАМИ)
+  Future<RecipeCardPayload> buildRecipeCardPayload(Recipe recipe) async {
+    final lookup = recipesById;
+    final collectedSubs = <String, Recipe>{};
+
+    void collectDeps(Recipe current) {
+      for (final ing in current.ingredients) {
+        final subId = ing.subRecipeId;
+        if (subId != null &&
+            subId.isNotEmpty &&
+            subId != recipe.id &&
+            !collectedSubs.containsKey(subId)) {
+          final sub = lookup[subId];
+          if (sub != null) {
+            collectedSubs[subId] = sub;
+            collectDeps(sub);
+          }
+        }
+      }
+    }
+
+    collectDeps(recipe);
+
+    // Если у рецепта встроенный asset: (например, фирменный Zucchini Brownies),
+    // пакуем его в photoBase64, чтобы карточка открылась с фото на любом устройстве.
+    Recipe exportRecipe = recipe;
+    final rawUrl = recipe.photoUrl?.trim() ?? '';
+    if ((recipe.photoBase64 == null || recipe.photoBase64!.isEmpty) &&
+        rawUrl.startsWith('asset:')) {
+      try {
+        final assetPath = rawUrl.substring('asset:'.length).trim();
+        final data = await rootBundle.load(assetPath);
+        exportRecipe = recipe.copyWith(
+          photoBase64: base64Encode(data.buffer.asUint8List()),
+          clearPhotoUrl: true,
+        );
+      } catch (_) {}
+    }
+
+    final usedCatIds = <String>{
+      ...exportRecipe.categoryIds,
+      for (final sub in collectedSubs.values) ...sub.categoryIds,
+    };
+    final usedTagIds = <String>{
+      ...exportRecipe.tagIds,
+      for (final sub in collectedSubs.values) ...sub.tagIds,
+    };
+
+    return RecipeCardPayload(
+      sharedByChef: effectiveChefName,
+      sharedAt: DateTime.now().toUtc(),
+      recipe: exportRecipe,
+      subRecipes: collectedSubs.values.toList(),
+      categories:
+          _categories.where((c) => usedCatIds.contains(c.id)).toList(),
+      tags: _tags.where((t) => usedTagIds.contains(t.id)).toList(),
+    );
+  }
+
+  /// Импортировать полученную техкарту `.chefcard` (включая её вложенные ЗАГОТОВКИ и категории)
+  Future<Recipe> importRecipeCard(RecipeCardPayload card) async {
+    final now = DateTime.now().toUtc();
+
+    // 1. Добавить недостающие категории и теги
+    var catsChanged = false;
+    final existingCatIds = _categories.map((c) => c.id).toSet();
+    for (final cat in card.categories) {
+      if (cat.id.isNotEmpty && !existingCatIds.contains(cat.id)) {
+        _categories.add(cat);
+        existingCatIds.add(cat.id);
+        catsChanged = true;
+      }
+    }
+    if (catsChanged) await storage.saveCategories(_categories);
+
+    var tagsChanged = false;
+    final existingTagIds = _tags.map((t) => t.id).toSet();
+    for (final tag in card.tags) {
+      if (tag.id.isNotEmpty && !existingTagIds.contains(tag.id)) {
+        _tags.add(tag);
+        existingTagIds.add(tag.id);
+        tagsChanged = true;
+      }
+    }
+    if (tagsChanged) await storage.saveTags(_tags);
+
+    // 2. Добавить вложенные заготовки (если их ещё нет в книге)
+    for (final sub in card.subRecipes) {
+      if (getRecipeById(sub.id) == null) {
+        await saveRecipe(
+          sub.copyWith(
+            isImported: true,
+            updatedAt: now,
+          ),
+        );
+      }
+    }
+
+    // 3. Сохранить сам рецепт (при совпадении ID создаём новую копию, чтобы не затереть чужую правку)
+    final hasConflict = getRecipeById(card.recipe.id) != null;
+    final targetId = hasConflict ? _uuid.v4() : (card.recipe.id.isEmpty ? _uuid.v4() : card.recipe.id);
+    final imported = card.recipe.copyWith(
+      id: targetId,
+      isImported: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await saveRecipe(imported);
+    return imported;
+  }
+
+  /// Перевести рецепт на текущий язык приложения (ИИ если подключён ключ, иначе офлайн-словарь ингредиентов)
+  Future<({Recipe recipe, bool usedAi})> translateRecipeToAppLanguage(
+    Recipe recipe, {
+    bool saveToBook = false,
+  }) async {
+    final targetLocale = _settings.localeCode;
+    Recipe? result;
+    var usedAi = false;
+
+    if (_settings.hasAiKey) {
+      try {
+        result = await aiService.translateRecipe(
+          recipe: recipe,
+          settings: _settings,
+          targetLocale: targetLocale,
+        );
+        if (result != null) usedAi = true;
+      } catch (_) {}
+    }
+
+    result ??= UnitConverterService.translateIngredientsOffline(
+      recipe,
+      targetLocale: targetLocale,
+      nutritionService: nutritionService,
+    );
+
+    if (saveToBook && getRecipeById(recipe.id) != null) {
+      await saveRecipe(result);
+    }
+    return (recipe: result, usedAi: usedAi);
   }
 
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================
@@ -1093,7 +1410,13 @@ class AppProvider extends ChangeNotifier {
         'cookingMode': _settings.cookingMode,
         'autoTranslateImports': _settings.autoTranslateImports,
         'autoCalculateNutritionWithAi': _settings.autoCalculateNutritionWithAi,
-        'defaultGridView': _settings.defaultGridView,
+        'defaultGridView': _settings.recipeViewMode == RecipeViewMode.grid,
+        'recipeViewMode': _settings.recipeViewMode.name,
+        'measurementSystem': _settings.measurementSystem.name,
+        if (_settings.chefName.isNotEmpty) 'chefName': _settings.chefName,
+        if (_settings.settingsUpdatedAt != null)
+          'settingsUpdatedAt':
+              _settings.settingsUpdatedAt!.toUtc().toIso8601String(),
         'cookModeKeepScreenOn': _settings.cookModeKeepScreenOn,
         'aiProvider': _settings.aiProvider.name,
         'aiModel': _settings.aiModel,
@@ -1147,7 +1470,7 @@ class AppProvider extends ChangeNotifier {
             )
           : incoming;
 
-      await _applyPayload(target);
+      await _applyPayload(target, forceApplySettings: !merge);
       await updateSettings(
         _settings.copyWith(
           lastSyncAt: now,
@@ -1301,7 +1624,10 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _applyPayload(ChefBookBackupPayload payload) async {
+  Future<void> _applyPayload(
+    ChefBookBackupPayload payload, {
+    bool forceApplySettings = false,
+  }) async {
     _recipes = List<Recipe>.from(payload.recipes);
     _categories = payload.categories.isNotEmpty
         ? List<Category>.from(payload.categories)
@@ -1319,36 +1645,62 @@ class AppProvider extends ChangeNotifier {
     await storage.saveFullPayload(payload);
     final safe = payload.safeSettings;
     if (safe != null && safe.isNotEmpty) {
-      final restoredProxy = safe['searchProxyUrl']?.toString();
-      _settings = _settings.copyWith(
-        themeMode: safe['themeMode'] != null
-            ? AppThemeMode.fromString(safe['themeMode']?.toString())
-            : null,
-        localeCode: safe['localeCode']?.toString(),
-        cookingMode: safe['cookingMode']?.toString(),
-        autoTranslateImports: safe['autoTranslateImports'] is bool
-            ? safe['autoTranslateImports'] as bool
-            : null,
-        autoCalculateNutritionWithAi:
-            safe['autoCalculateNutritionWithAi'] is bool
-                ? safe['autoCalculateNutritionWithAi'] as bool
-                : null,
-        defaultGridView: safe['defaultGridView'] is bool
-            ? safe['defaultGridView'] as bool
-            : null,
-        cookModeKeepScreenOn: safe['cookModeKeepScreenOn'] is bool
-            ? safe['cookModeKeepScreenOn'] as bool
-            : null,
-        aiProvider: safe['aiProvider'] != null
-            ? AiProvider.fromString(safe['aiProvider']?.toString())
-            : null,
-        aiModel: safe['aiModel']?.toString(),
-        searchProxyUrl: (restoredProxy != null && restoredProxy.trim().isNotEmpty)
-            ? restoredProxy.trim()
-            : null,
-      );
-      _isGridView = _settings.defaultGridView;
-      await storage.saveSettings(_settings);
+      final remoteSettingsAt = DateTime.tryParse(
+        safe['settingsUpdatedAt']?.toString() ?? '',
+      )?.toUtc();
+      final localSettingsAt = _settings.settingsUpdatedAt;
+      final shouldApplyRemoteSettings = forceApplySettings ||
+          localSettingsAt == null ||
+          (remoteSettingsAt != null && remoteSettingsAt.isAfter(localSettingsAt));
+
+      if (shouldApplyRemoteSettings) {
+        final restoredProxy = safe['searchProxyUrl']?.toString();
+        final restoredViewMode = safe['recipeViewMode'] != null
+            ? RecipeViewMode.fromString(
+                safe['recipeViewMode']?.toString(),
+                fallbackGrid: safe['defaultGridView'] != false,
+              )
+            : (safe['defaultGridView'] is bool
+                ? ((safe['defaultGridView'] as bool)
+                    ? RecipeViewMode.grid
+                    : RecipeViewMode.list)
+                : null);
+        _settings = _settings.copyWith(
+          themeMode: safe['themeMode'] != null
+              ? AppThemeMode.fromString(safe['themeMode']?.toString())
+              : null,
+          localeCode: safe['localeCode']?.toString(),
+          cookingMode: safe['cookingMode']?.toString(),
+          autoTranslateImports: safe['autoTranslateImports'] is bool
+              ? safe['autoTranslateImports'] as bool
+              : null,
+          autoCalculateNutritionWithAi:
+              safe['autoCalculateNutritionWithAi'] is bool
+                  ? safe['autoCalculateNutritionWithAi'] as bool
+                  : null,
+          recipeViewMode: restoredViewMode,
+          measurementSystem: safe['measurementSystem'] != null
+              ? MeasurementSystem.fromString(
+                  safe['measurementSystem']?.toString(),
+                )
+              : null,
+          chefName: safe['chefName']?.toString(),
+          settingsUpdatedAt: remoteSettingsAt ?? payload.exportedAt,
+          cookModeKeepScreenOn: safe['cookModeKeepScreenOn'] is bool
+              ? safe['cookModeKeepScreenOn'] as bool
+              : null,
+          aiProvider: safe['aiProvider'] != null
+              ? AiProvider.fromString(safe['aiProvider']?.toString())
+              : null,
+          aiModel: safe['aiModel']?.toString(),
+          searchProxyUrl:
+              (restoredProxy != null && restoredProxy.trim().isNotEmpty)
+                  ? restoredProxy.trim()
+                  : null,
+        );
+        _viewMode = _settings.recipeViewMode;
+        await storage.saveSettings(_settings);
+      }
     }
     notifyListeners();
   }

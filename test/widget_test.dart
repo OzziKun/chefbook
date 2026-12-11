@@ -41,6 +41,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Рецепты'), findsWidgets);
-    expect(find.text('8 рецептов'), findsOneWidget);
+    expect(find.text('9 рецептов'), findsOneWidget);
   });
 }

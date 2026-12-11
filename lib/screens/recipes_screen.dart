@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
 import '../models/recipe.dart';
 import '../providers/app_provider.dart';
 import '../theme/chef_theme.dart';
@@ -143,13 +144,19 @@ class _RecipesScreenState extends State<RecipesScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: provider.isGridView ? s.listViewTooltip : s.gridViewTooltip,
+            tooltip: switch (provider.recipeViewMode) {
+              RecipeViewMode.grid => s.listViewTooltip,
+              RecipeViewMode.list => s.compactViewTooltip,
+              RecipeViewMode.compact => s.gridViewTooltip,
+            },
             icon: Icon(
-              provider.isGridView
-                  ? Icons.view_list_rounded
-                  : Icons.grid_view_rounded,
+              switch (provider.recipeViewMode) {
+                RecipeViewMode.grid => Icons.view_list_rounded,
+                RecipeViewMode.list => Icons.view_headline_rounded,
+                RecipeViewMode.compact => Icons.grid_view_rounded,
+              },
             ),
-            onPressed: provider.toggleGridView,
+            onPressed: provider.cycleRecipeViewMode,
           ),
           IconButton(
             tooltip: s.viewHistory,
@@ -400,7 +407,7 @@ class _RecipesScreenState extends State<RecipesScreen> {
                         onAdd: widget.onAddPressed,
                       ),
                     )
-                  else if (provider.isGridView)
+                  else if (provider.recipeViewMode == RecipeViewMode.grid)
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
                       sliver: SliverGrid(
@@ -429,7 +436,7 @@ class _RecipesScreenState extends State<RecipesScreen> {
                         ),
                       ),
                     )
-                  else
+                  else if (provider.recipeViewMode == RecipeViewMode.list)
                     SliverPadding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
                       sliver: SliverList.separated(
@@ -438,6 +445,28 @@ class _RecipesScreenState extends State<RecipesScreen> {
                         itemBuilder: (context, idx) {
                           final recipe = filtered[idx];
                           return RecipeListCard(
+                            recipe: recipe,
+                            categorySubtitle: provider.categoryNamesFor(
+                              recipe,
+                              localeCode: s.localeCode,
+                            ),
+                            nutrition: provider.getRecipeNutrition(recipe),
+                            onTap: () => _openRecipe(context, recipe),
+                            onToggleFavorite: () =>
+                                provider.toggleFavorite(recipe.id),
+                          );
+                        },
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 120),
+                      sliver: SliverList.separated(
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, idx) {
+                          final recipe = filtered[idx];
+                          return RecipeCompactTile(
                             recipe: recipe,
                             categorySubtitle: provider.categoryNamesFor(
                               recipe,
