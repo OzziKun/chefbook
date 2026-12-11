@@ -30,6 +30,7 @@ class RecipeSearchResult {
   final int? estimatedMinutes;
   final List<String> collectionIds;
   final Recipe? prebuiltRecipe;
+  final String? wikibooksPageTitle;
 
   const RecipeSearchResult({
     required this.id,
@@ -43,6 +44,7 @@ class RecipeSearchResult {
     this.estimatedMinutes,
     this.collectionIds = const [],
     this.prebuiltRecipe,
+    this.wikibooksPageTitle,
   });
 
   String localizedTitle(String localeCode) =>
@@ -97,67 +99,161 @@ abstract final class CuratedSearchCatalog {
   ];
 
   static const List<String> quickQueries = [
+    'Голубцы',
     'Лосось',
     'Курица',
     'Паста',
+    'Борщ',
     'Шоколад',
-    'Суп',
     'Говядина',
-    'Соус',
     'Чизкейк',
   ];
 
   static const Map<String, String> ruToEnQueryMap = {
-    'лосось': 'salmon',
-    'семга': 'salmon',
-    'рыба': 'fish',
-    'треска': 'cod',
+    'лосос': 'salmon',
+    'семг': 'salmon',
+    'рыб': 'fish',
+    'треск': 'cod',
     'тунец': 'tuna',
-    'креветки': 'shrimp',
-    'курица': 'chicken',
-    'куриная': 'chicken',
-    'индейка': 'turkey',
-    'утка': 'duck',
-    'говядина': 'beef',
+    'тунц': 'tuna',
+    'креветк': 'shrimp',
+    'куриц': 'chicken',
+    'курин': 'chicken',
+    'индейк': 'turkey',
+    'утк': 'duck',
+    'говядин': 'beef',
     'стейк': 'steak',
-    'свинина': 'pork',
-    'баранина': 'lamb',
-    'паста': 'pasta',
-    'карбонара': 'carbonara',
-    'болоньезе': 'bolognese',
-    'лазанья': 'lasagne',
-    'пицца': 'pizza',
+    'свинин': 'pork',
+    'баранин': 'lamb',
+    'паст': 'pasta',
+    'макарон': 'pasta',
+    'спагетти': 'spaghetti',
+    'карбонар': 'carbonara',
+    'болоньез': 'bolognese',
+    'лазань': 'lasagne',
+    'пицц': 'pizza',
     'суп': 'soup',
     'рамен': 'ramen',
     'том ям': 'thai',
     'борщ': 'soup',
+    'солянк': 'soup',
+    'окрошк': 'soup',
+    'харчо': 'soup',
+    'уха': 'fish',
+    'голубц': 'cabbage',
+    'долм': 'cabbage',
+    'капуст': 'cabbage',
+    'пельмен': 'dumpling',
+    'вареник': 'dumpling',
+    'хинкал': 'dumpling',
+    'мант': 'dumpling',
+    'котлет': 'meatball',
+    'тефтел': 'meatball',
+    'фрикадел': 'meatball',
+    'плов': 'pilaf',
+    'шашлык': 'kebab',
+    'кебаб': 'kebab',
+    'шаурм': 'shawarma',
+    'бефстроганов': 'stroganoff',
+    'строганов': 'stroganoff',
+    'гуляш': 'goulash',
+    'жарк': 'stew',
+    'рагу': 'stew',
+    'рататуй': 'ratatouille',
     'карри': 'curry',
     'салат': 'salad',
-    'цезарь': 'caesar',
+    'цезар': 'caesar',
+    'оливье': 'salad',
     'шоколад': 'chocolate',
-    'шоколадный': 'chocolate',
     'торт': 'cake',
     'пирог': 'pie',
+    'пирожк': 'pie',
     'чизкейк': 'cheesecake',
     'тирамису': 'tiramisu',
     'брауни': 'brownie',
-    'блины': 'pancake',
-    'сырники': 'cheese',
+    'блин': 'pancake',
+    'олад': 'pancake',
+    'драник': 'potato',
+    'сырник': 'cheese',
+    'запеканк': 'casserole',
     'завтрак': 'breakfast',
     'омлет': 'omelette',
-    'яйца': 'egg',
+    'яйц': 'egg',
+    'яичниц': 'egg',
     'рис': 'rice',
-    'ризотто': 'risotto',
+    'ризотт': 'risotto',
+    'гречк': 'buckwheat',
+    'каш': 'porridge',
     'баклажан': 'eggplant',
-    'грибы': 'mushroom',
-    'картофель': 'potato',
+    'кабачк': 'zucchini',
+    'гриб': 'mushroom',
+    'картоф': 'potato',
+    'картошк': 'potato',
     'соус': 'sauce',
-    'бешамель': 'cream',
-    'песто': 'pesto',
+    'бешамел': 'cream',
+    'пест': 'pesto',
     'бургер': 'burger',
     'тако': 'taco',
+    'суши': 'sushi',
+    'ролл': 'sushi',
+    'лапш': 'noodle',
+    'вок': 'wok',
+    'хлеб': 'bread',
+    'булочк': 'bun',
     'десерт': 'cake',
+    'выпечк': 'cake',
+    'печень': 'cookie',
   };
+
+  /// Лёгкая нормализация русских словоформ (например, «голубцов» -> «голубц», «сырников» -> «сырник»)
+  static String stemRussianWord(String raw) {
+    final w = raw.trim().toLowerCase().replaceAll('ё', 'е');
+    if (w.length < 5) return w;
+    const suffixes = [
+      'ами',
+      'ями',
+      'ыми',
+      'ими',
+      'ого',
+      'его',
+      'ому',
+      'ему',
+      'ов',
+      'ев',
+      'ей',
+      'ой',
+      'ий',
+      'ый',
+      'ая',
+      'яя',
+      'ое',
+      'ее',
+      'ые',
+      'ие',
+      'ую',
+      'юю',
+      'ам',
+      'ям',
+      'ом',
+      'ем',
+      'ах',
+      'ях',
+      'ы',
+      'и',
+      'а',
+      'я',
+      'у',
+      'ю',
+      'е',
+      'о',
+    ];
+    for (final suffix in suffixes) {
+      if (w.endsWith(suffix) && w.length - suffix.length >= 4) {
+        return w.substring(0, w.length - suffix.length);
+      }
+    }
+    return w;
+  }
 
   /// Перевести русскоязычный кулинарный запрос в EN-ключ для TheMealDB
   static String translateQueryToEn(String query) {
@@ -166,26 +262,40 @@ abstract final class CuratedSearchCatalog {
     if (ruToEnQueryMap.containsKey(normalized)) {
       return ruToEnQueryMap[normalized]!;
     }
+    final tokens = normalized
+        .split(RegExp(r'[\s,.-]+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
     for (final entry in ruToEnQueryMap.entries) {
       if (normalized.contains(entry.key)) {
         return entry.value;
+      }
+      for (final token in tokens) {
+        final stem = stemRussianWord(token);
+        if (stem.startsWith(entry.key) || entry.key.startsWith(stem)) {
+          return entry.value;
+        }
       }
     }
     return normalized;
   }
 
-  /// Курируемые техкарты с опциональным фильтром по коллекции и строке поиска
+  /// Курируемые техкарты с опциональным фильтром по коллекции и строке поиска (с учётом словоформ)
   static List<RecipeSearchResult> searchLocalCurated(
     String query, {
     String collectionId = 'all',
   }) {
     final q = query.trim().toLowerCase().replaceAll('ё', 'е');
+    final tokens = q
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
     final all = _curatedRecipes();
     return all.where((item) {
       if (collectionId != 'all' && !item.collectionIds.contains(collectionId)) {
         return false;
       }
-      if (q.isEmpty) return true;
+      if (tokens.isEmpty) return true;
       final hay = [
         item.title,
         item.titleEn ?? '',
@@ -194,7 +304,11 @@ abstract final class CuratedSearchCatalog {
         item.prebuiltRecipe?.description ?? '',
         ...?item.prebuiltRecipe?.ingredients.map((e) => e.name),
       ].join(' ').toLowerCase().replaceAll('ё', 'е');
-      return hay.contains(q);
+      return tokens.every((token) {
+        if (hay.contains(token)) return true;
+        final stem = stemRussianWord(token);
+        return stem.length >= 4 && hay.contains(stem);
+      });
     }).toList();
   }
 

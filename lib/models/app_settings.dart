@@ -76,6 +76,7 @@ class AppSettings {
   final String cookingMode; // 'pro' | 'home'
   final String storagePreference; // 'local' | 'google_drive' | 'icloud'
   final bool developerModeEnabled;
+  final String? searchProxyUrl;
 
   const AppSettings({
     this.themeMode = AppThemeMode.dark,
@@ -100,9 +101,12 @@ class AppSettings {
     this.cookingMode = cookingModePro,
     this.storagePreference = storageLocal,
     this.developerModeEnabled = false,
+    this.searchProxyUrl,
   });
 
   bool get hasAiKey => aiApiKey.trim().isNotEmpty;
+  bool get hasSearchProxy =>
+      searchProxyUrl != null && searchProxyUrl!.trim().isNotEmpty;
   bool get isEnglish => localeCode == 'en';
   bool get isProMode => cookingMode != cookingModeHome;
   bool get isHomeMode => cookingMode == cookingModeHome;
@@ -158,6 +162,8 @@ class AppSettings {
     String? cookingMode,
     String? storagePreference,
     bool? developerModeEnabled,
+    String? searchProxyUrl,
+    bool clearSearchProxyUrl = false,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -198,6 +204,9 @@ class AppSettings {
           ? normalizeStoragePreference(storagePreference)
           : this.storagePreference,
       developerModeEnabled: developerModeEnabled ?? this.developerModeEnabled,
+      searchProxyUrl: clearSearchProxyUrl
+          ? null
+          : (searchProxyUrl ?? this.searchProxyUrl),
     );
   }
 
@@ -227,6 +236,7 @@ class AppSettings {
         'cookingMode': cookingMode,
         'storagePreference': storagePreference,
         'developerModeEnabled': developerModeEnabled,
+        if (searchProxyUrl != null) 'searchProxyUrl': searchProxyUrl,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -261,6 +271,7 @@ class AppSettings {
           ? normalizeStoragePreference(rawStorage)
           : (connectedEmail != null ? storageGoogleDrive : storageLocal),
       developerModeEnabled: json['developerModeEnabled'] == true,
+      searchProxyUrl: json['searchProxyUrl']?.toString(),
     );
   }
 }

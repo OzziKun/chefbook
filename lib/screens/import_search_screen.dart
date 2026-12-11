@@ -13,6 +13,7 @@ import '../utils/formatters.dart';
 import '../widgets/recipe_cover.dart';
 import 'recipe_detail_screen.dart';
 import 'recipe_editor_screen.dart';
+import 'recipe_preview_screen.dart';
 
 /// Экран импорта рецептов по ссылке (URL), из текста и встроенного поиска в интернете
 class ImportSearchScreen extends StatefulWidget {
@@ -467,80 +468,140 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
           for (final item in _searchResults)
             Card(
               margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
-                      child: SizedBox(
-                        width: 78,
-                        height: 78,
-                        child: item.prebuiltRecipe != null
-                            ? RecipeCover(
-                                recipe: item.prebuiltRecipe!,
-                                iconSize: 28,
-                                cacheWidth: 200,
-                              )
-                            : Container(
-                                color: cs.surfaceContainerHigh,
-                                child: const Icon(Icons.restaurant_rounded),
-                              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => RecipePreviewScreen(
+                        item: item,
+                        translateToRussian: _translateToRu,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            '${item.sourceName} · ${item.subtitle}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: FilledButton.tonalIcon(
-                              onPressed: _importingResultId != null
-                                  ? null
-                                  : () => _importSearchResult(
-                                        context,
-                                        provider,
-                                        item,
-                                        s,
-                                      ),
-                              icon: _importingResultId == item.id
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+                        child: SizedBox(
+                          width: 78,
+                          height: 78,
+                          child: item.prebuiltRecipe != null
+                              ? RecipeCover(
+                                  recipe: item.prebuiltRecipe!,
+                                  iconSize: 28,
+                                  cacheWidth: 200,
+                                )
+                              : (item.photoUrl != null &&
+                                      item.photoUrl!.startsWith('http'))
+                                  ? Image.network(
+                                      item.photoUrl!,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 200,
+                                      errorBuilder: (_, _, _) => Container(
+                                        color: cs.surfaceContainerHigh,
+                                        child:
+                                            const Icon(Icons.restaurant_rounded),
                                       ),
                                     )
-                                  : const Icon(Icons.download_rounded, size: 17),
-                              label: Text(
-                                item.sourceName == 'TheMealDB' &&
-                                        provider.settings.hasAiKey &&
-                                        _translateToRu
-                                    ? s.translateAndImportBtn
-                                    : s.importBtn,
-                              ),
-                            ),
-                          ),
-                        ],
+                                  : Container(
+                                      color: cs.surfaceContainerHigh,
+                                      child:
+                                          const Icon(Icons.restaurant_rounded),
+                                    ),
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${item.sourceName} · ${item.subtitle}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.end,
+                              children: [
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => RecipePreviewScreen(
+                                          item: item,
+                                          translateToRussian: _translateToRu,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.visibility_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(s.previewBtn),
+                                ),
+                                FilledButton.tonalIcon(
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: _importingResultId != null
+                                      ? null
+                                      : () => _importSearchResult(
+                                            context,
+                                            provider,
+                                            item,
+                                            s,
+                                          ),
+                                  icon: _importingResultId == item.id
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.download_rounded,
+                                          size: 17,
+                                        ),
+                                  label: Text(
+                                    item.sourceName == 'TheMealDB' &&
+                                            provider.settings.hasAiKey &&
+                                            _translateToRu
+                                        ? s.translateAndImportBtn
+                                        : s.importBtn,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -556,7 +617,8 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
           runSpacing: 8,
           children: [
             for (final portal in const [
-              (name: 'Eda.ru', url: 'https://eda.ru/recipesearch?q='),
+              (name: '1000.menu', url: 'https://1000.menu/cooking/search?ms=1&str='),
+              (name: 'RussianFood', url: 'https://www.russianfood.com/search/simple/index.php?ssgrtype=bytype&sskw_title='),
               (name: 'Gastronom.ru', url: 'https://www.gastronom.ru/search?search='),
               (name: 'Serious Eats', url: 'https://www.seriouseats.com/search?q='),
             ])
@@ -566,7 +628,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                 onPressed: () {
                   final q = Uri.encodeQueryComponent(
                     _searchCtrl.text.trim().isEmpty
-                        ? (s.isEn ? 'pasta' : 'паста')
+                        ? (s.isEn ? 'pasta' : 'голубцы')
                         : _searchCtrl.text.trim(),
                   );
                   launchUrl(
@@ -583,7 +645,10 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
 
   Future<void> _runWebSearch(AppProvider provider, String query) async {
     setState(() => _isSearching = true);
-    final res = await provider.searchService.searchRecipes(query);
+    final res = await provider.searchService.searchRecipes(
+      query,
+      searchProxyUrl: provider.settings.searchProxyUrl,
+    );
     if (!mounted) return;
     setState(() {
       _isSearching = false;
@@ -597,20 +662,25 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
     RecipeSearchResult item,
     AppStrings s,
   ) async {
-    if (item.prebuiltRecipe == null) return;
     setState(() => _importingResultId = item.id);
 
-    Recipe finalRecipe = item.prebuiltRecipe!;
-    if (item.sourceName == 'TheMealDB' &&
-        _translateToRu &&
-        provider.settings.hasAiKey) {
-      final translated = await provider.aiService.translateRecipeToRussian(
-        recipe: finalRecipe,
-        settings: provider.settings,
+    final resolved = await provider.searchService.resolveFullRecipe(
+      item,
+      settings: provider.settings,
+      importer: provider.importerService,
+      aiService: provider.aiService,
+      translateToRussian: _translateToRu,
+    );
+    if (!context.mounted) return;
+    if (resolved.recipe == null) {
+      setState(() => _importingResultId = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(resolved.error ?? s.previewLoadErrorTitle)),
       );
-      if (translated != null) finalRecipe = translated;
+      return;
     }
 
+    final finalRecipe = resolved.recipe!;
     await provider.saveRecipe(finalRecipe);
     if (!context.mounted) return;
     setState(() => _importingResultId = null);

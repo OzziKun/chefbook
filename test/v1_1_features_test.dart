@@ -207,7 +207,10 @@ void main() {
 
       expect(find.byType(UpdateDialog), findsOneWidget);
       expect(find.text('Доступно обновление ChefBook'), findsOneWidget);
-      expect(find.text('v1.2.0 → v1.3.0 (build 4)'), findsOneWidget);
+      expect(
+        find.text('v${UpdateService.currentVersion} → v1.3.0 (build 4)'),
+        findsOneWidget,
+      );
       expect(find.text('chefbook-v1.3.0.apk · 26.0 MB'), findsOneWidget);
       expect(find.text('Что нового:'), findsOneWidget);
       expect(find.textContaining('Быстрый импорт рецептов'), findsOneWidget);
@@ -228,7 +231,10 @@ void main() {
 
       expect(find.byType(UpdateDialog), findsOneWidget);
       expect(find.text('ChefBook Update Available'), findsOneWidget);
-      expect(find.text('v1.2.0 → v1.3.0 (build 4)'), findsOneWidget);
+      expect(
+        find.text('v${UpdateService.currentVersion} → v1.3.0 (build 4)'),
+        findsOneWidget,
+      );
       expect(find.text('chefbook-v1.3.0.apk · 26.0 MB'), findsOneWidget);
       expect(find.text("What's new:"), findsOneWidget);
       expect(find.textContaining('Faster recipe import'), findsOneWidget);

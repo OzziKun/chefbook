@@ -31,9 +31,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _clientIdCtrl;
   late final TextEditingController _folderCtrl;
   late final TextEditingController _manifestUrlCtrl;
+  late final TextEditingController _searchProxyCtrl;
 
   bool _obscureKey = true;
   bool _testingAi = false;
+  bool _testingProxy = false;
   int _versionTapCount = 0;
 
   @override
@@ -46,6 +48,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _folderCtrl = TextEditingController(text: s.googleDriveFolderName);
     _manifestUrlCtrl =
         TextEditingController(text: s.customUpdateManifestUrl ?? '');
+    _searchProxyCtrl = TextEditingController(text: s.searchProxyUrl ?? '');
   }
 
   @override
@@ -55,6 +58,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _clientIdCtrl.dispose();
     _folderCtrl.dispose();
     _manifestUrlCtrl.dispose();
+    _searchProxyCtrl.dispose();
     super.dispose();
   }
 
@@ -479,6 +483,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       );
                                     },
                               child: Text(_testingAi ? s.testingBtn : s.testBtn),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    ExpansionTile(
+                      leading: Icon(
+                        Icons.travel_explore_rounded,
+                        color: settings.hasSearchProxy
+                            ? cs.secondary
+                            : cs.onSurfaceVariant,
+                      ),
+                      title: Text(s.searchProxyTitle),
+                      subtitle: Text(
+                        settings.hasSearchProxy
+                            ? settings.searchProxyUrl!
+                            : s.searchProxySubtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      children: [
+                        TextField(
+                          controller: _searchProxyCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: s.searchProxyUrlLabel,
+                            hintText:
+                                'https://chefbook-search-proxy.yourname.workers.dev',
+                            prefixIcon: const Icon(Icons.public_rounded),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton(
+                                onPressed: () async {
+                                  final raw = _searchProxyCtrl.text.trim();
+                                  await provider.updateSettings(
+                                    settings.copyWith(
+                                      searchProxyUrl: raw.isEmpty ? null : raw,
+                                      clearSearchProxyUrl: raw.isEmpty,
+                                    ),
+                                  );
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(s.searchProxySavedMsg),
+                                    ),
+                                  );
+                                },
+                                child: Text(s.save),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            OutlinedButton(
+                              onPressed: _testingProxy
+                                  ? null
+                                  : () async {
+                                      setState(() => _testingProxy = true);
+                                      final res = await provider.searchService
+                                          .testSearchProxy(
+                                        _searchProxyCtrl.text.trim(),
+                                      );
+                                      if (!context.mounted) return;
+                                      setState(() => _testingProxy = false);
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(content: Text(res.message)),
+                                      );
+                                    },
+                              child: Text(
+                                _testingProxy ? s.testingBtn : s.testBtn,
+                              ),
                             ),
                           ],
                         ),

@@ -75,7 +75,10 @@ class RecipeImporterService {
     }
 
     log('Загрузка страницы...');
-    final htmlContent = await fetchHtml(normalizedUrl);
+    final htmlContent = await fetchHtml(
+      normalizedUrl,
+      searchProxyUrl: settings.searchProxyUrl,
+    );
     if (htmlContent == null || htmlContent.trim().isEmpty) {
       return RecipeImportResult(
         progressSteps: stepsLog,
@@ -207,13 +210,26 @@ class RecipeImporterService {
     );
   }
 
-  /// Кроссплатформенная загрузка HTML (Android — напрямую, Web — с CORS-прокси фолбэком)
+  /// Кроссплатформенная загрузка HTML (Android/iOS — напрямую, Web — через свой прокси или CORS-фолбэк)
   /// с автодекодированием UTF-8 и Windows-1251 (povarenok.ru, russianfood.com).
-  Future<String?> fetchHtml(String url) async {
+  Future<String?> fetchHtml(
+    String url, {
+    String? searchProxyUrl,
+    bool isWebOverride = kIsWeb,
+  }) async {
     const headers = {
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
     };
+
+    final cleanProxy = _normalizeProxyBase(searchProxyUrl);
+    final encoded = Uri.encodeComponent(url);
+
+    // 0. Если на Web задан свой прокси-поисковик ChefBook — используем его сразу (без задержки на CORS-ошибку)
+    if (isWebOverride && cleanProxy != null) {
+      final viaProxy = await _tryFetchSingle('$cleanProxy/fetch?url=$encoded');
+      if (viaProxy != null) return viaProxy;
+    }
 
     // 1. Прямая попытка
     try {
@@ -229,28 +245,52 @@ class RecipeImporterService {
       // На Web ожидаем CORS ClientException -> идём в прокси
     }
 
-    // 2. CORS-прокси цепочка (особенно актуально на Flutter Web)
-    if (kIsWeb) {
-      final encoded = Uri.encodeComponent(url);
+    // 1b. На нативных платформах — фолбэк через свой прокси, если прямой запрос не удался
+    if (!isWebOverride && cleanProxy != null) {
+      final viaProxy = await _tryFetchSingle('$cleanProxy/fetch?url=$encoded');
+      if (viaProxy != null) return viaProxy;
+    }
+
+    // 2. Публичная CORS-прокси цепочка (фолбэк на Flutter Web)
+    if (isWebOverride) {
       final proxies = [
         'https://api.allorigins.win/raw?url=$encoded',
         'https://corsproxy.io/?$encoded',
       ];
       for (final proxyUrl in proxies) {
-        try {
-          final resp = await _client
-              .get(Uri.parse(proxyUrl))
-              .timeout(const Duration(seconds: 12));
-          if (resp.statusCode >= 200 &&
-              resp.statusCode < 300 &&
-              resp.bodyBytes.isNotEmpty) {
-            return _decodeBody(resp);
-          }
-        } catch (_) {}
+        final viaPublic = await _tryFetchSingle(proxyUrl);
+        if (viaPublic != null) return viaPublic;
       }
     }
 
     return null;
+  }
+
+  Future<String?> _tryFetchSingle(String targetUrl) async {
+    try {
+      final resp = await _client
+          .get(Uri.parse(targetUrl))
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode >= 200 &&
+          resp.statusCode < 300 &&
+          resp.bodyBytes.isNotEmpty) {
+        return _decodeBody(resp);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static String? _normalizeProxyBase(String? raw) {
+    if (raw == null) return null;
+    var trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'https://$trimmed';
+    }
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
   }
 
   /// Публичный чистый парсер HTML (удобен для модульного тестирования!)

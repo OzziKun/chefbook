@@ -933,4 +933,43 @@ class AppStrings {
   String get chefTechCardTitle => t('Техкарта', 'Tech Card');
   String get homeRecipeTitle => t('Рецепт', 'Recipe');
   String get expandMacrosHint => t('подробнее', 'details');
+
+  // ==================== v1.2.1: PREVIEW & MULTI-SOURCE SEARCH ====================
+  String get previewBtn => t('Просмотр', 'Preview');
+  String get previewScreenTitle => t('Предпросмотр рецепта', 'Recipe Preview');
+  String get previewBadge => t('Предпросмотр', 'Preview');
+  String get loadingPreviewMsg => t(
+        'Загружаем ингредиенты и шаги рецепта...',
+        'Loading ingredients and steps...',
+      );
+  String get previewLoadErrorTitle => t(
+        'Не удалось загрузить предпросмотр',
+        'Could not load preview',
+      );
+  String get retryBtn => t('Повторить', 'Retry');
+  String get openOriginalSite => t('Открыть на сайте', 'Open source site');
+  String get openInMyBook => t('Открыть в моей книге', 'Open in my recipes');
+  String get addToMyBook => t('Добавить в книгу', 'Add to my recipes');
+  String get noIngredientsFound => t(
+        'Список ингредиентов не указан отдельно — смотрите описание и шаги ниже.',
+        'Ingredients were not listed separately — see description and steps below.',
+      );
+  String get noStepsFound => t(
+        'Пошаговая инструкция не выделена — откройте оригинал по ссылке ниже.',
+        'Step-by-step instructions were not separated — open the source link below.',
+      );
+  String get searchProxyTitle =>
+      t('Прокси-поисковик рецептов (RU/CORS)', 'Recipe Search Proxy (RU/CORS)');
+  String get searchProxySubtitle => t(
+        'Опционально: свой Cloudflare Worker для поиска по 1000.menu и импорта ссылок на iPhone Web',
+        'Optional: your Cloudflare Worker for live web search & CORS-free URL import on Web PWA',
+      );
+  String get searchProxyUrlLabel =>
+      t('URL прокси-воркера', 'Proxy Worker URL');
+  String get searchProxySavedMsg =>
+      t('Адрес прокси-поисковика сохранён', 'Search proxy URL saved');
+  String get onlineSearchEmptyHint => t(
+        'По этому запросу ничего не нашлось. Попробуйте другое слово или подключите свой прокси-поисковик в Настройках.',
+        'Nothing found for this query. Try another keyword or configure your search proxy in Settings.',
+      );
 }

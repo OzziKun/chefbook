@@ -6,15 +6,15 @@ import 'package:provider/provider.dart';
 
 import '../data/curated_search_catalog.dart';
 import '../l10n/app_strings.dart';
-import '../models/recipe.dart';
 import '../providers/app_provider.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/recipe_cover.dart';
 import 'import_search_screen.dart';
 import 'recipe_detail_screen.dart';
+import 'recipe_preview_screen.dart';
 
-/// Вкладка 2: «Обзор / Discover» — отборные коллекции шефа (18+ техкарт), живой онлайн-поиск и 1-тап сохранение в книгу
+/// Вкладка 2: «Обзор / Discover» — отборные коллекции шефа (18+ техкарт), живой онлайн-поиск и предпросмотр перед сохранением
 class DiscoverScreen extends StatefulWidget {
   final VoidCallback? onOpenDrawer;
 
@@ -31,6 +31,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   String _selectedCollectionId = 'all';
   String _query = '';
   bool _isSearchingOnline = false;
+  bool _hasSearchedOnline = false;
   List<RecipeSearchResult> _onlineResults = const [];
   String? _savingId;
 
@@ -47,6 +48,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       if (!mounted) return;
       setState(() {
         _query = val.trim();
+        _hasSearchedOnline = false;
         if (_query.isEmpty) {
           _onlineResults = const [];
         }
@@ -60,14 +62,30 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     setState(() {
       _query = q;
       _isSearchingOnline = true;
+      _hasSearchedOnline = false;
     });
-    final all = await provider.searchService.searchRecipes(q);
+    final all = await provider.searchService.searchRecipes(
+      q,
+      searchProxyUrl: provider.settings.searchProxyUrl,
+    );
     if (!mounted) return;
     setState(() {
       _isSearchingOnline = false;
-      _onlineResults =
-          all.where((e) => e.sourceName == 'TheMealDB').toList();
+      _hasSearchedOnline = true;
+      _onlineResults = all.where((e) => e.sourceName != 'ChefBook').toList();
     });
+  }
+
+  void _openPreview(BuildContext context, AppProvider provider, RecipeSearchResult item) {
+    HapticFeedback.selectionClick();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RecipePreviewScreen(
+          item: item,
+          translateToRussian: provider.settings.autoTranslateImports,
+        ),
+      ),
+    );
   }
 
   Future<void> _saveRecipeToBook(
@@ -76,15 +94,26 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     RecipeSearchResult item,
     AppStrings s,
   ) async {
-    final prebuilt = item.prebuiltRecipe;
-    if (prebuilt == null) return;
     HapticFeedback.selectionClick();
 
     // Если рецепт уже сохранён — сразу откроем его
+    final normTitle =
+        item.title.trim().toLowerCase().replaceAll('ё', 'е');
+    final prebuilt = item.prebuiltRecipe;
     final existing = provider.recipes.where((r) {
-      if (r.id == prebuilt.id) return true;
-      return r.title.trim().toLowerCase().replaceAll('ё', 'е') ==
-          prebuilt.title.trim().toLowerCase().replaceAll('ё', 'е');
+      if (prebuilt != null && r.id == prebuilt.id) return true;
+      final rTitle = r.title.trim().toLowerCase().replaceAll('ё', 'е');
+      if (prebuilt != null &&
+          rTitle == prebuilt.title.trim().toLowerCase().replaceAll('ё', 'е')) {
+        return true;
+      }
+      if (rTitle == normTitle) return true;
+      if (item.sourceUrl != null &&
+          item.sourceUrl!.isNotEmpty &&
+          r.sourceUrl == item.sourceUrl) {
+        return true;
+      }
+      return false;
     }).firstOrNull;
     if (existing != null) {
       if (!context.mounted) return;
@@ -97,19 +126,25 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
 
     setState(() => _savingId = item.id);
-    Recipe toSave = prebuilt;
-    if (item.sourceName == 'TheMealDB' &&
-        provider.settings.autoTranslateImports &&
-        provider.settings.hasAiKey) {
-      final translated = await provider.aiService.translateRecipeToRussian(
-        recipe: prebuilt,
-        settings: provider.settings,
+    final resolved = await provider.searchService.resolveFullRecipe(
+      item,
+      settings: provider.settings,
+      importer: provider.importerService,
+      aiService: provider.aiService,
+      translateToRussian: provider.settings.autoTranslateImports,
+    );
+    if (!context.mounted) return;
+    if (resolved.recipe == null) {
+      setState(() => _savingId = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(resolved.error ?? s.previewLoadErrorTitle),
+        ),
       );
-      if (translated != null) {
-        toSave = translated.copyWith(isImported: true);
-      }
+      return;
     }
 
+    final toSave = resolved.recipe!;
     await provider.saveRecipe(toSave);
     if (!context.mounted) return;
     setState(() => _savingId = null);
@@ -345,7 +380,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
               ),
             ),
 
-          // Онлайн результаты (TheMealDB), если пользователь искал
+          // Онлайн результаты (1000.menu / прокси / Викиучебник / TheMealDB), если пользователь искал
           if (_onlineResults.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
@@ -373,6 +408,24 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                     ),
                   ),
                   childCount: _onlineResults.length,
+                ),
+              ),
+            ),
+          ] else if (_hasSearchedOnline && !_isSearchingOnline) ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Card(
+                  color: cs.surfaceContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      s.onlineSearchEmptyHint,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -438,165 +491,194 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   ) {
     final cs = Theme.of(context).colorScheme;
     final recipe = item.prebuiltRecipe;
-    final isSaved = recipe != null && provider.isRecipeAlreadySaved(recipe);
+    final normTitle = item.title.trim().toLowerCase().replaceAll('ё', 'е');
+    final isSaved = (recipe != null && provider.isRecipeAlreadySaved(recipe)) ||
+        provider.recipes.any(
+          (r) =>
+              r.title.trim().toLowerCase().replaceAll('ё', 'е') == normTitle ||
+              (item.sourceUrl != null &&
+                  item.sourceUrl!.isNotEmpty &&
+                  r.sourceUrl == item.sourceUrl),
+        );
     final isSaving = _savingId == item.id;
     final mins = item.estimatedMinutes ?? recipe?.totalTimeMinutes ?? 0;
 
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 90,
-              height: 98,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (recipe != null)
-                    RecipeCover(
-                      recipe: recipe,
-                      iconSize: 30,
-                      cacheWidth: 220,
-                      borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
-                    )
-                  else
-                    Container(
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHigh,
-                        borderRadius:
-                            BorderRadius.circular(ChefTokens.radiusSm),
-                      ),
-                      child: const Icon(Icons.restaurant_rounded),
-                    ),
-                  if (recipe?.isPrep == true)
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: PrepBadge(overlayStyle: true, label: s.prepShort),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.localizedTitle(s.localeCode),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${item.localizedSubtitle(s.localeCode)}'
-                    '${mins > 0 ? ' · ${ChefFormatters.formatDurationMinutes(mins, localeCode: s.localeCode)}' : ''}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      if (recipe != null)
-                        Flexible(
-                          child: Text(
-                            ChefFormatters.ingredientsCount(
-                              recipe.ingredients.length,
-                              localeCode: s.localeCode,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openPreview(context, provider, item),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 90,
+                height: 98,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (recipe != null)
+                      RecipeCover(
+                        recipe: recipe,
+                        iconSize: 30,
+                        cacheWidth: 220,
+                        borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+                      )
+                    else if (item.photoUrl != null &&
+                        item.photoUrl!.startsWith('http'))
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+                        child: Image.network(
+                          item.photoUrl!,
+                          fit: BoxFit.cover,
+                          cacheWidth: 220,
+                          errorBuilder: (_, _, _) => Container(
+                            color: cs.surfaceContainerHigh,
+                            child: const Icon(Icons.restaurant_rounded),
                           ),
                         ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        flex: 2,
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: isSaved
-                              ? FilledButton.tonalIcon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: cs.secondaryContainer,
-                                    foregroundColor: cs.onSecondaryContainer,
-                                    visualDensity: VisualDensity.compact,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                  ),
-                                  onPressed: () => _saveRecipeToBook(
-                                    context,
-                                    provider,
-                                    item,
-                                    s,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 15,
-                                  ),
-                                  label: Text(
-                                    s.savedInMyRecipes,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                )
-                              : FilledButton.tonalIcon(
-                                  style: FilledButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                  ),
-                                  onPressed: isSaving
-                                      ? null
-                                      : () => _saveRecipeToBook(
-                                            context,
-                                            provider,
-                                            item,
-                                            s,
-                                          ),
-                                  icon: isSaving
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(
-                                          Icons.bookmark_add_outlined,
-                                          size: 15,
-                                        ),
-                                  label: Text(
-                                    s.saveToMyRecipes,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
+                      )
+                    else
+                      Container(
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHigh,
+                          borderRadius:
+                              BorderRadius.circular(ChefTokens.radiusSm),
                         ),
+                        child: const Icon(Icons.restaurant_rounded),
                       ),
-                    ],
-                  ),
-                ],
+                    if (recipe?.isPrep == true)
+                      Positioned(
+                        top: 4,
+                        left: 4,
+                        child: PrepBadge(overlayStyle: true, label: s.prepShort),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.localizedTitle(s.localeCode),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${item.sourceName != 'ChefBook' ? '${item.sourceName} · ' : ''}'
+                      '${item.localizedSubtitle(s.localeCode)}'
+                      '${mins > 0 ? ' · ${ChefFormatters.formatDurationMinutes(mins, localeCode: s.localeCode)}' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                          ),
+                          onPressed: () => _openPreview(context, provider, item),
+                          icon: const Icon(
+                            Icons.visibility_outlined,
+                            size: 15,
+                          ),
+                          label: Text(
+                            s.previewBtn,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: isSaved
+                                ? FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: cs.secondaryContainer,
+                                      foregroundColor: cs.onSecondaryContainer,
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed: () => _saveRecipeToBook(
+                                      context,
+                                      provider,
+                                      item,
+                                      s,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 15,
+                                    ),
+                                    label: Text(
+                                      s.savedInMyRecipes,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  )
+                                : FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                    ),
+                                    onPressed: isSaving
+                                        ? null
+                                        : () => _saveRecipeToBook(
+                                              context,
+                                              provider,
+                                              item,
+                                              s,
+                                            ),
+                                    icon: isSaving
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.bookmark_add_outlined,
+                                            size: 15,
+                                          ),
+                                    label: Text(
+                                      s.saveToMyRecipes,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
