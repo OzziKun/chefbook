@@ -1,0 +1,51 @@
+name: chef_recipe_box
+description: "ChefBook — профессиональная книга рецептов и техкарт для повара."
+publish_to: 'none'
+version: 1.2.0+3
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+
+  # State Management
+  provider: ^6.1.5+1
+
+  # Cross-platform Storage (Android + Web)
+  shared_preferences: ^2.5.6
+
+  # Networking & HTML Parsing
+  http: ^1.6.0
+  html: ^0.15.7
+
+  # Media, Files & Sharing
+  image_picker: ^1.2.4
+  file_picker: ^13.6.1
+  share_plus: ^13.3.1
+  url_launcher: ^6.3.3
+
+  # Auth (Google Drive OAuth 2.0)
+  google_sign_in: ^6.3.0
+
+  # Utilities & Formatting
+  intl: ^0.20.2
+  uuid: ^4.5.1
+  wakelock_plus: ^1.2.10
+  web: ^1.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/

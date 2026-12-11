@@ -1,0 +1,342 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
+
+import '../models/app_settings.dart';
+import '../models/ingredient.dart';
+import '../models/nutrition_info.dart';
+import '../models/recipe.dart';
+import '../models/recipe_step.dart';
+import 'ingredient_parser.dart';
+
+/// Прямой REST-клиент ИИ (Google Gemini / OpenAI) для фолбэк-импорта, перевода на русский и расчёта КБЖУ
+class AiService {
+  final http.Client _client;
+  static const _uuid = Uuid();
+
+  AiService({http.Client? client}) : _client = client ?? http.Client();
+
+  /// Извлечь структурированный рецепт из текста/HTML (и перевести на русский)
+  Future<Recipe?> extractOrTranslateRecipe({
+    required String rawContent,
+    required AppSettings settings,
+    String? sourceUrl,
+    String? photoUrl,
+    bool translateToRussian = true,
+  }) async {
+    if (!settings.hasAiKey) return null;
+
+    final truncated =
+        rawContent.length > 8000 ? rawContent.substring(0, 8000) : rawContent;
+
+    final prompt = '''
+Ты профессиональный шеф-повар и парсер техкарт.
+Извлеки рецепт из текста ниже и верни СТРОГО валидный JSON-объект (без markdown-обёрток) по схеме:
+{
+  "title": "Название блюда${translateToRussian ? ' (на русском)' : ''}",
+  "description": "Краткое описание подачи и вкуса${translateToRussian ? ' (на русском)' : ''}",
+  "prepTimeMinutes": 15,
+  "cookTimeMinutes": 30,
+  "servings": 4,
+  "isPrep": false,
+  "ingredients": [
+    {"name": "Название продукта", "amount": 200, "unit": "г", "note": "опционально"}
+  ],
+  "steps": [
+    {"instruction": "Текст шага", "timerSeconds": 600, "tip": "опциональный совет шефа"}
+  ]
+}
+Правила:
+- Единицы измерения нормализуй в: г, кг, мл, л, шт, ст.л., ч.л., стакан, зубчик, щепотка, пучок, по вкусу.
+- Если в шаге есть время готовки/варки/запекания, укажи его в timerSeconds (целое число секунд), иначе null.
+${translateToRussian ? '- Переведи название, описание, ингредиенты и шаги на грамотный кулинарный русский язык.' : ''}
+
+Исходный текст:
+$truncated
+''';
+
+    final jsonMap = await _requestJsonObject(prompt: prompt, settings: settings);
+    if (jsonMap == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final rawIngredients = (jsonMap['ingredients'] as List<dynamic>?) ?? const [];
+    final ingredients = rawIngredients.whereType<Map>().map((m) {
+      final map = Map<String, dynamic>.from(m);
+      return Ingredient(
+        id: _uuid.v4(),
+        name: map['name']?.toString().trim() ?? 'Ингредиент',
+        amount: (map['amount'] as num?)?.toDouble() ?? 0,
+        unit: IngredientParser.normalizeUnit(map['unit']?.toString() ?? 'г'),
+        note: map['note']?.toString().trim().isEmpty == true
+            ? null
+            : map['note']?.toString().trim(),
+      );
+    }).toList();
+
+    final rawSteps = (jsonMap['steps'] as List<dynamic>?) ?? const [];
+    final steps = <RecipeStep>[];
+    for (var i = 0; i < rawSteps.length; i++) {
+      final item = rawSteps[i];
+      if (item is Map) {
+        final map = Map<String, dynamic>.from(item);
+        final text = map['instruction']?.toString().trim() ?? '';
+        if (text.isEmpty) continue;
+        final timerSec = (map['timerSeconds'] as num?)?.toInt() ??
+            IngredientParser.extractTimerSeconds(text);
+        steps.add(
+          RecipeStep(
+            id: _uuid.v4(),
+            order: steps.length + 1,
+            instruction: text,
+            timerSeconds: (timerSec != null && timerSec > 0) ? timerSec : null,
+            tip: map['tip']?.toString().trim().isEmpty == true
+                ? null
+                : map['tip']?.toString().trim(),
+          ),
+        );
+      } else if (item is String && item.trim().isNotEmpty) {
+        steps.add(
+          RecipeStep(
+            id: _uuid.v4(),
+            order: steps.length + 1,
+            instruction: item.trim(),
+            timerSeconds: IngredientParser.extractTimerSeconds(item),
+          ),
+        );
+      }
+    }
+
+    final title = jsonMap['title']?.toString().trim() ?? '';
+    if (title.isEmpty && ingredients.isEmpty && steps.isEmpty) {
+      return null;
+    }
+
+    return Recipe(
+      id: _uuid.v4(),
+      title: title.isEmpty ? 'Импортированный рецепт' : title,
+      description: jsonMap['description']?.toString().trim() ?? '',
+      photoUrl: photoUrl,
+      placeholderColorIndex: title.hashCode.abs() % 6,
+      prepTimeMinutes: ((jsonMap['prepTimeMinutes'] as num?)?.toInt() ?? 0).clamp(0, 1440),
+      cookTimeMinutes: ((jsonMap['cookTimeMinutes'] as num?)?.toInt() ?? 0).clamp(0, 1440),
+      servings: ((jsonMap['servings'] as num?)?.toInt() ?? 4).clamp(1, 200),
+      isPrep: jsonMap['isPrep'] == true,
+      sourceUrl: sourceUrl,
+      ingredients: ingredients,
+      steps: steps,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  /// Перевод уже распарсенного рецепта на русский язык
+  Future<Recipe?> translateRecipeToRussian({
+    required Recipe recipe,
+    required AppSettings settings,
+  }) async {
+    if (!settings.hasAiKey) return null;
+
+    final compactJson = jsonEncode({
+      'title': recipe.title,
+      'description': recipe.description,
+      'prepTimeMinutes': recipe.prepTimeMinutes,
+      'cookTimeMinutes': recipe.cookTimeMinutes,
+      'servings': recipe.servings,
+      'ingredients': recipe.ingredients
+          .map((e) => {'name': e.name, 'amount': e.amount, 'unit': e.unit, 'note': e.note})
+          .toList(),
+      'steps': recipe.steps
+          .map((s) => {'instruction': s.instruction, 'timerSeconds': s.timerSeconds})
+          .toList(),
+    });
+
+    final translated = await extractOrTranslateRecipe(
+      rawContent: compactJson,
+      settings: settings,
+      sourceUrl: recipe.sourceUrl,
+      photoUrl: recipe.photoUrl,
+      translateToRussian: true,
+    );
+    if (translated == null) return null;
+
+    return translated.copyWith(
+      id: recipe.id,
+      categoryIds: recipe.categoryIds,
+      tagIds: recipe.tagIds,
+      photoBase64: recipe.photoBase64,
+      manualNutritionOverride: recipe.manualNutritionOverride,
+      createdAt: recipe.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+  }
+
+  /// ИИ-фолбэк расчёта КБЖУ на 100 г для нераспознанных ингредиентов
+  Future<Map<String, NutritionInfo>> estimateNutritionForIngredients({
+    required List<String> ingredientNames,
+    required AppSettings settings,
+  }) async {
+    if (!settings.hasAiKey || ingredientNames.isEmpty) return {};
+
+    final prompt = '''
+Верни СТРОГО валидный JSON-объект с оценкой КБЖУ на 100 г сырого продукта для каждого ингредиента из списка:
+${jsonEncode(ingredientNames)}
+
+Формат ответа:
+{
+  "items": {
+    "Точное название из списка": {"calories": 120, "protein": 5.0, "fat": 4.0, "carbs": 15.0}
+  }
+}
+''';
+
+    final jsonMap = await _requestJsonObject(prompt: prompt, settings: settings);
+    if (jsonMap == null) return {};
+
+    final rawItems = jsonMap['items'] is Map
+        ? Map<String, dynamic>.from(jsonMap['items'] as Map)
+        : jsonMap;
+
+    final result = <String, NutritionInfo>{};
+    for (final entry in rawItems.entries) {
+      if (entry.value is Map) {
+        result[entry.key] = NutritionInfo.fromJson(
+          Map<String, dynamic>.from(entry.value as Map),
+        );
+      }
+    }
+    return result;
+  }
+
+  /// Быстрая проверка валидности API-ключа в Настройках
+  Future<String> testConnection(AppSettings settings) async {
+    if (!settings.hasAiKey) {
+      return 'Укажите API-ключ для проверки';
+    }
+    try {
+      final res = await _requestJsonObject(
+        prompt: 'Верни JSON {"status": "ok"}',
+        settings: settings,
+      );
+      if (res != null) {
+        return 'Подключение успешно (${settings.aiProvider.label}, ${settings.aiModel})';
+      }
+      return 'Не удалось получить корректный ответ от API';
+    } catch (e) {
+      return 'Ошибка подключения: $e';
+    }
+  }
+
+  Future<Map<String, dynamic>?> _requestJsonObject({
+    required String prompt,
+    required AppSettings settings,
+  }) async {
+    try {
+      if (settings.aiProvider == AiProvider.gemini) {
+        return await _callGemini(prompt, settings);
+      } else {
+        return await _callOpenAi(prompt, settings);
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _callGemini(
+    String prompt,
+    AppSettings settings,
+  ) async {
+    final model =
+        settings.aiModel.trim().isEmpty ? 'gemini-2.5-flash' : settings.aiModel.trim();
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${settings.aiApiKey.trim()}',
+    );
+    final response = await _client
+        .post(
+          uri,
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'contents': [
+              {
+                'parts': [
+                  {'text': prompt},
+                ],
+              },
+            ],
+            'generationConfig': {
+              'responseMimeType': 'application/json',
+              'temperature': 0.2,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return null;
+    }
+
+    final data = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    ) as Map<String, dynamic>;
+    final candidates = data['candidates'] as List<dynamic>?;
+    if (candidates == null || candidates.isEmpty) return null;
+    final parts = candidates.first['content']?['parts'] as List<dynamic>?;
+    if (parts == null || parts.isEmpty) return null;
+    final text = parts.first['text']?.toString() ?? '';
+    return _decodeJsonLoose(text);
+  }
+
+  Future<Map<String, dynamic>?> _callOpenAi(
+    String prompt,
+    AppSettings settings,
+  ) async {
+    final model =
+        settings.aiModel.trim().isEmpty ? 'gpt-4o-mini' : settings.aiModel.trim();
+    final uri = Uri.parse('https://api.openai.com/v1/chat/completions');
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${settings.aiApiKey.trim()}',
+          },
+          body: jsonEncode({
+            'model': model,
+            'response_format': {'type': 'json_object'},
+            'temperature': 0.2,
+            'messages': [
+              {'role': 'user', 'content': prompt},
+            ],
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return null;
+    }
+
+    final data = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    ) as Map<String, dynamic>;
+    final choices = data['choices'] as List<dynamic>?;
+    if (choices == null || choices.isEmpty) return null;
+    final text = choices.first['message']?['content']?.toString() ?? '';
+    return _decodeJsonLoose(text);
+  }
+
+  Map<String, dynamic>? _decodeJsonLoose(String raw) {
+    var cleaned = raw.trim();
+    cleaned = cleaned.replaceFirst(RegExp(r'^```(?:json)?\s*'), '');
+    cleaned = cleaned.replaceFirst(RegExp(r'\s*```$'), '');
+    final start = cleaned.indexOf('{');
+    final end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      cleaned = cleaned.substring(start, end + 1);
+    }
+    try {
+      final decoded = jsonDecode(cleaned);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return null;
+  }
+}

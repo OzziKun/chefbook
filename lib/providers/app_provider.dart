@@ -1,0 +1,1230 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' hide Category;
+import 'package:uuid/uuid.dart';
+
+import '../data/seed_data.dart';
+import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
+import '../models/app_update_info.dart';
+import '../models/backup_payload.dart';
+import '../models/category.dart';
+import '../models/chef_note.dart';
+import '../models/ingredient.dart';
+import '../models/kitchen_timer.dart';
+import '../models/meal_plan_entry.dart';
+import '../models/nutrition_info.dart';
+import '../models/recipe.dart';
+import '../models/recipe_tag.dart';
+import '../models/shopping_item.dart';
+import '../services/ai_service.dart';
+import '../services/google_drive_sync_service.dart';
+import '../services/nutrition_service.dart';
+import '../services/recipe_importer_service.dart';
+import '../services/recipe_search_service.dart';
+import '../services/storage_repository.dart';
+import '../services/timer_service.dart';
+import '../services/update_service.dart';
+import '../utils/formatters.dart';
+
+enum RecipeSortMode {
+  newest('Сначала новые'),
+  alphabetical('По алфавиту (А–Я)'),
+  cookTime('По времени готовки'),
+  calories('По калорийности'),
+  popular('По популярности');
+
+  const RecipeSortMode(this.label);
+  final String label;
+}
+
+/// Реактивный контроллер состояния ChefBook (без 1-сек тиков таймеров и с мемоизацией тяжёлых расчётов)
+class AppProvider extends ChangeNotifier {
+  static const _uuid = Uuid();
+
+  final StorageRepository storage;
+  final NutritionService nutritionService;
+  final RecipeImporterService importerService;
+  final RecipeSearchService searchService;
+  final GoogleDriveSyncService driveSyncService;
+  final TimerService timerService;
+  final AiService aiService;
+  final UpdateService updateService;
+
+  bool _isReady = false;
+  bool _isSyncing = false;
+  bool _isGridView = true;
+
+  // Проверка обновлений
+  AppUpdateInfo? _availableUpdate;
+  bool _isCheckingUpdate = false;
+  String? _updateStatusMessage;
+  bool _didSilentUpdateCheck = false;
+
+  // Основные коллекции
+  List<Recipe> _recipes = [];
+  List<Category> _categories = [];
+  List<RecipeTag> _tags = [];
+  List<ShoppingItem> _shoppingItems = [];
+  List<MealPlanEntry> _mealPlanEntries = [];
+  List<ChefNote> _notes = [];
+  AppSettings _settings = const AppSettings();
+  Map<String, Map<String, String>> _deletedIds = {};
+
+  // Мемоизированные кэши (пересчитываются только при реальных мутациях)
+  Map<String, Recipe>? _recipesByIdCache;
+  final Map<String, NutritionCalculationResult> _nutritionCache = {};
+  List<Recipe>? _filteredRecipesCache;
+
+  // Отложенное сохранение рецептов для мгновенного UI-отклика (<16ms)
+  Timer? _recipesSaveDebounce;
+  bool _hasPendingRecipesSave = false;
+
+  // Фильтры и сортировка каталога рецептов
+  String _searchQuery = '';
+  String? _selectedCategoryId; // null = Все
+  final Set<String> _selectedTagIds = {};
+  bool _onlyFavorites = false;
+  bool _onlyPreps = false;
+  int? _maxTimeMinutes;
+  int? _maxCaloriesPerServing;
+  String _ingredientFilter = '';
+  RecipeSortMode _sortMode = RecipeSortMode.newest;
+
+  // Состояние чекбоксов ингредиентов в текущей сессии готовки (recipeId -> set of ingredientIds)
+  final Map<String, Set<String>> _checkedIngredientsByRecipe = {};
+  final Map<String, Set<String>> _completedStepsByRecipe = {};
+
+  AppProvider({
+    StorageRepository? storage,
+    AiService? aiService,
+    NutritionService? nutritionService,
+    RecipeImporterService? importerService,
+    RecipeSearchService? searchService,
+    GoogleDriveSyncService? driveSyncService,
+    TimerService? timerService,
+    UpdateService? updateService,
+  })  : storage = storage ?? StorageRepository(),
+        aiService = aiService ?? AiService(),
+        nutritionService = nutritionService ?? NutritionService(aiService: aiService),
+        importerService = importerService ?? RecipeImporterService(aiService: aiService),
+        searchService = searchService ?? RecipeSearchService(),
+        driveSyncService = driveSyncService ?? GoogleDriveSyncService(),
+        timerService = timerService ?? TimerService(),
+        updateService = updateService ?? UpdateService();
+
+  // ==================== ГЕТТЕРЫ ====================
+
+  bool get isReady => _isReady;
+  bool get isSyncing => _isSyncing;
+  bool get isGridView => _isGridView;
+
+  AppUpdateInfo? get availableUpdate => _availableUpdate;
+  bool get isCheckingUpdate => _isCheckingUpdate;
+  String? get updateStatusMessage => _updateStatusMessage;
+
+  List<Recipe> get recipes => List.unmodifiable(_recipes);
+  List<Category> get categories => List.unmodifiable(_categories);
+  List<RecipeTag> get tags => List.unmodifiable(_tags);
+  List<ShoppingItem> get shoppingItems => List.unmodifiable(_shoppingItems);
+  List<MealPlanEntry> get mealPlanEntries => List.unmodifiable(_mealPlanEntries);
+  List<ChefNote> get notes => List.unmodifiable(_notes);
+  List<KitchenTimer> get timers => timerService.timers;
+  AppSettings get settings => _settings;
+
+  String get searchQuery => _searchQuery;
+  String? get selectedCategoryId => _selectedCategoryId;
+  Set<String> get selectedTagIds => Set.unmodifiable(_selectedTagIds);
+  bool get onlyFavorites => _onlyFavorites;
+  bool get onlyPreps => _onlyPreps;
+  int? get maxTimeMinutes => _maxTimeMinutes;
+  int? get maxCaloriesPerServing => _maxCaloriesPerServing;
+  String get ingredientFilter => _ingredientFilter;
+  RecipeSortMode get sortMode => _sortMode;
+
+  int get uncheckedShoppingCount =>
+      _shoppingItems.where((e) => !e.isChecked).length;
+
+  int get activeTimersCount =>
+      timerService.timers.where((t) => t.isRunning || t.isFinished).length;
+
+  bool get hasActiveAdvancedFilters =>
+      _selectedTagIds.isNotEmpty ||
+      _onlyPreps ||
+      _maxTimeMinutes != null ||
+      _maxCaloriesPerServing != null ||
+      _ingredientFilter.trim().isNotEmpty;
+
+  Map<String, Recipe> get recipesById {
+    return _recipesByIdCache ??= {
+      for (final r in _recipes) r.id: r,
+    };
+  }
+
+  List<Recipe> get prepRecipes =>
+      _recipes.where((r) => r.isPrep).toList()
+        ..sort((a, b) => a.title.compareTo(b.title));
+
+  List<Recipe> get recentlyViewedRecipes {
+    final viewed = _recipes.where((r) => r.lastViewedAt != null).toList()
+      ..sort((a, b) => b.lastViewedAt!.compareTo(a.lastViewedAt!));
+    return viewed.take(25).toList();
+  }
+
+  /// Мемоизированный расчёт КБЖУ для рецепта
+  NutritionCalculationResult getRecipeNutrition(Recipe recipe) {
+    final cached = _nutritionCache[recipe.id];
+    if (cached != null && _recipesByIdCache?[recipe.id] == recipe) {
+      return cached;
+    }
+    final result = nutritionService.calculateRecipeNutrition(recipe, recipesById);
+    if (recipesById[recipe.id] == recipe) {
+      _nutritionCache[recipe.id] = result;
+    }
+    return result;
+  }
+
+  /// Обратная совместимость: делегирует в кэшированный [getRecipeNutrition]
+  NutritionCalculationResult calculateNutrition(Recipe recipe) =>
+      getRecipeNutrition(recipe);
+
+  /// Отфильтрованный и отсортированный список рецептов для главного экрана (мемоизирован)
+  List<Recipe> get filteredRecipes {
+    final existing = _filteredRecipesCache;
+    if (existing != null) return existing;
+
+    final q = _searchQuery.trim().toLowerCase().replaceAll('ё', 'е');
+    final ingQ = _ingredientFilter.trim().toLowerCase().replaceAll('ё', 'е');
+
+    final list = _recipes.where((r) {
+      if (_selectedCategoryId != null) {
+        if (_selectedCategoryId == 'cat_prep') {
+          if (!r.isPrep && !r.categoryIds.contains('cat_prep')) return false;
+        } else if (!r.categoryIds.contains(_selectedCategoryId)) {
+          return false;
+        }
+      }
+      if (_onlyFavorites && !r.isFavorite) return false;
+      if (_onlyPreps && !r.isPrep) return false;
+      if (_selectedTagIds.isNotEmpty &&
+          !_selectedTagIds.any((tid) => r.tagIds.contains(tid))) {
+        return false;
+      }
+      if (_maxTimeMinutes != null &&
+          r.totalTimeMinutes > 0 &&
+          r.totalTimeMinutes > _maxTimeMinutes!) {
+        return false;
+      }
+      if (_maxCaloriesPerServing != null) {
+        final nut = getRecipeNutrition(r);
+        if (nut.perServing.calories > _maxCaloriesPerServing!) return false;
+      }
+      if (ingQ.isNotEmpty) {
+        final hasIng = r.ingredients.any(
+          (i) => i.name.toLowerCase().replaceAll('ё', 'е').contains(ingQ),
+        );
+        if (!hasIng) return false;
+      }
+      if (q.isNotEmpty) {
+        final titleHit = r.title.toLowerCase().replaceAll('ё', 'е').contains(q);
+        final descHit =
+            r.description.toLowerCase().replaceAll('ё', 'е').contains(q);
+        final ingHit = r.ingredients.any(
+          (i) => i.name.toLowerCase().replaceAll('ё', 'е').contains(q),
+        );
+        if (!titleHit && !descHit && !ingHit) return false;
+      }
+      return true;
+    }).toList();
+
+    switch (_sortMode) {
+      case RecipeSortMode.newest:
+        list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      case RecipeSortMode.alphabetical:
+        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case RecipeSortMode.cookTime:
+        list.sort((a, b) {
+          final ta = a.totalTimeMinutes == 0 ? 99999 : a.totalTimeMinutes;
+          final tb = b.totalTimeMinutes == 0 ? 99999 : b.totalTimeMinutes;
+          return ta.compareTo(tb);
+        });
+      case RecipeSortMode.calories:
+        list.sort((a, b) {
+          final ca = getRecipeNutrition(a).perServing.calories;
+          final cb = getRecipeNutrition(b).perServing.calories;
+          return ca.compareTo(cb);
+        });
+      case RecipeSortMode.popular:
+        list.sort((a, b) => b.viewCount.compareTo(a.viewCount));
+    }
+
+    _filteredRecipesCache = List.unmodifiable(list);
+    return _filteredRecipesCache!;
+  }
+
+  void _invalidateRecipeCaches({bool clearNutrition = true}) {
+    _recipesByIdCache = null;
+    _filteredRecipesCache = null;
+    if (clearNutrition) {
+      _nutritionCache.clear();
+    }
+  }
+
+  void _invalidateFilterCache() {
+    _filteredRecipesCache = null;
+  }
+
+  void _scheduleDebouncedRecipesSave() {
+    _hasPendingRecipesSave = true;
+    _recipesSaveDebounce?.cancel();
+    _recipesSaveDebounce = Timer(const Duration(milliseconds: 350), () {
+      unawaited(flushPendingSaves());
+    });
+  }
+
+  Future<void> flushPendingSaves() async {
+    _recipesSaveDebounce?.cancel();
+    _recipesSaveDebounce = null;
+    if (_hasPendingRecipesSave) {
+      _hasPendingRecipesSave = false;
+      await storage.saveRecipes(_recipes);
+    }
+  }
+
+  // ==================== ИНИЦИАЛИЗАЦИЯ ====================
+
+  Future<void> initialize({String? systemLanguageCode}) async {
+    final hasSavedSettings = await storage.hasStoredSettings();
+    _settings = await storage.loadSettings();
+    _isGridView = _settings.defaultGridView;
+    _deletedIds = await storage.loadDeletedIds();
+
+    final customNut = await storage.loadCustomNutrition();
+    nutritionService.loadCustomEntries(customNut);
+
+    final initialized = await storage.isInitialized();
+    if (!initialized) {
+      // Свежая установка: автоопределение языка ОС (если передан из main.dart)
+      if (!hasSavedSettings &&
+          systemLanguageCode != null &&
+          systemLanguageCode.trim().isNotEmpty) {
+        final detected =
+            AppSettings.detectLocaleForLanguageCode(systemLanguageCode);
+        _settings = _settings.copyWith(localeCode: detected);
+        await storage.saveSettings(_settings);
+      }
+
+      _categories = List<Category>.from(ChefSeedData.categories);
+      _tags = List<RecipeTag>.from(ChefSeedData.tags);
+      _recipes = ChefSeedData.buildSeedRecipes();
+      _notes = ChefSeedData.buildSeedNotes();
+      _mealPlanEntries = ChefSeedData.buildSeedMealPlan();
+      _shoppingItems = [
+        const ShoppingItem(
+          id: 'shop_seed_1',
+          name: 'Баклажан',
+          amount: 500,
+          unit: 'г',
+          category: 'Овощи и зелень',
+          recipeId: 'recipe_miso_eggplant',
+          recipeTitle: 'Баклажан мисо — карамелизированный',
+        ),
+        const ShoppingItem(
+          id: 'shop_seed_2',
+          name: 'Креветки тигровые',
+          amount: 320,
+          unit: 'г',
+          category: 'Мясо и рыба',
+          recipeId: 'recipe_tom_yum',
+          recipeTitle: 'Том Ям с тигровыми креветками',
+        ),
+        const ShoppingItem(
+          id: 'shop_seed_3',
+          name: 'Кокосовое молоко',
+          amount: 250,
+          unit: 'мл',
+          category: 'Бакалея и соусы',
+          recipeId: 'recipe_tom_yum',
+          recipeTitle: 'Том Ям с тигровыми креветками',
+        ),
+      ];
+
+      await storage.saveCategories(_categories);
+      await storage.saveTags(_tags);
+      await storage.saveRecipes(_recipes);
+      await storage.saveNotes(_notes);
+      await storage.saveMealPlan(_mealPlanEntries);
+      await storage.saveShoppingItems(_shoppingItems);
+      await storage.markInitialized();
+    } else {
+      // Существующая база (обновление с v1.1.0): не прерываем пользователя онбордингом
+      if (!_settings.hasCompletedOnboarding) {
+        _settings = _settings.copyWith(hasCompletedOnboarding: true);
+        await storage.saveSettings(_settings);
+      }
+
+      _categories = await storage.loadCategories();
+      if (_categories.isEmpty) {
+        _categories = List<Category>.from(ChefSeedData.categories);
+        await storage.saveCategories(_categories);
+      }
+      _tags = await storage.loadTags();
+      _recipes = await storage.loadRecipes();
+      _notes = await storage.loadNotes();
+      _mealPlanEntries = await storage.loadMealPlan();
+      _shoppingItems = await storage.loadShoppingItems();
+    }
+
+    _invalidateRecipeCaches();
+    _isReady = true;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _recipesSaveDebounce?.cancel();
+    timerService.dispose();
+    super.dispose();
+  }
+
+  // ==================== ОБНОВЛЕНИЯ ПРИЛОЖЕНИЯ ====================
+
+  Future<AppUpdateInfo?> checkForUpdates({bool silent = false}) async {
+    if (silent && (_didSilentUpdateCheck || !_settings.autoCheckUpdates)) {
+      return _availableUpdate;
+    }
+    if (_isCheckingUpdate) return _availableUpdate;
+
+    if (silent) _didSilentUpdateCheck = true;
+    _isCheckingUpdate = true;
+    if (!silent) {
+      _updateStatusMessage = null;
+      notifyListeners();
+    }
+
+    try {
+      final res = await updateService.checkForUpdate(
+        customManifestUrl: _settings.customUpdateManifestUrl,
+      );
+      final s = AppStrings.forCode(_settings.localeCode);
+      if (res.hasUpdate) {
+        _availableUpdate = res.update;
+        _updateStatusMessage =
+            '${s.updateAvailableBadge} v${res.update!.version}';
+        return res.update;
+      } else if (res.isUpToDate) {
+        _availableUpdate = null;
+        if (!silent) {
+          _updateStatusMessage = s.upToDateMessage;
+        }
+        return null;
+      } else {
+        if (!silent) {
+          _updateStatusMessage = s.updateCheckFailed;
+        }
+        return null;
+      }
+    } finally {
+      _isCheckingUpdate = false;
+      notifyListeners();
+    }
+  }
+
+  // ==================== ФИЛЬТРЫ И ВИД ====================
+
+  void setSearchQuery(String query) {
+    if (_searchQuery == query) return;
+    _searchQuery = query;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void selectCategory(String? categoryId) {
+    if (_selectedCategoryId == categoryId) return;
+    _selectedCategoryId = categoryId;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void toggleGridView() {
+    _isGridView = !_isGridView;
+    updateSettings(_settings.copyWith(defaultGridView: _isGridView));
+  }
+
+  void toggleOnlyFavorites() {
+    _onlyFavorites = !_onlyFavorites;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void setSortMode(RecipeSortMode mode) {
+    if (_sortMode == mode) return;
+    _sortMode = mode;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void applyAdvancedFilters({
+    Set<String>? tagIds,
+    bool? onlyPreps,
+    int? maxTimeMinutes,
+    bool clearMaxTime = false,
+    int? maxCaloriesPerServing,
+    bool clearMaxCalories = false,
+    String? ingredientFilter,
+  }) {
+    if (tagIds != null) {
+      _selectedTagIds
+        ..clear()
+        ..addAll(tagIds);
+    }
+    if (onlyPreps != null) _onlyPreps = onlyPreps;
+    if (clearMaxTime) {
+      _maxTimeMinutes = null;
+    } else if (maxTimeMinutes != null) {
+      _maxTimeMinutes = maxTimeMinutes;
+    }
+    if (clearMaxCalories) {
+      _maxCaloriesPerServing = null;
+    } else if (maxCaloriesPerServing != null) {
+      _maxCaloriesPerServing = maxCaloriesPerServing;
+    }
+    if (ingredientFilter != null) _ingredientFilter = ingredientFilter;
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  void resetAllFilters() {
+    _searchQuery = '';
+    _selectedCategoryId = null;
+    _selectedTagIds.clear();
+    _onlyFavorites = false;
+    _onlyPreps = false;
+    _maxTimeMinutes = null;
+    _maxCaloriesPerServing = null;
+    _ingredientFilter = '';
+    _invalidateFilterCache();
+    notifyListeners();
+  }
+
+  // ==================== РЕЦЕПТЫ CRUD ====================
+
+  Recipe? getRecipeById(String id) => recipesById[id];
+
+  int countRecipesInCategory(String? categoryId) {
+    if (categoryId == null) return _recipes.length;
+    if (categoryId == 'cat_prep') {
+      return _recipes
+          .where((r) => r.isPrep || r.categoryIds.contains('cat_prep'))
+          .length;
+    }
+    return _recipes.where((r) => r.categoryIds.contains(categoryId)).length;
+  }
+
+  String categoryNamesFor(Recipe recipe, {String? localeCode}) {
+    final s = AppStrings.forCode(localeCode ?? _settings.localeCode);
+    final names = <String>[];
+    for (final cid in recipe.categoryIds) {
+      final cat = _categories.where((c) => c.id == cid).firstOrNull;
+      if (cat != null) {
+        names.add(s.categoryName(cat.id, cat.name));
+      }
+    }
+    final prepCatLabel = s.categoryName('cat_prep', 'ЗАГОТОВКИ');
+    if (recipe.isPrep && !names.contains(prepCatLabel)) {
+      names.add(prepCatLabel);
+    }
+    return names.isEmpty ? s.uncategorized : names.join(' · ');
+  }
+
+  Future<void> saveRecipe(Recipe recipe) async {
+    final now = DateTime.now().toUtc();
+    var normalized = recipe.copyWith(updatedAt: now);
+    if (normalized.isPrep && !normalized.categoryIds.contains('cat_prep')) {
+      normalized = normalized.copyWith(
+        categoryIds: [...normalized.categoryIds, 'cat_prep'],
+      );
+    }
+
+    final idx = _recipes.indexWhere((r) => r.id == normalized.id);
+    if (idx >= 0) {
+      _recipes[idx] = normalized;
+    } else {
+      _recipes.insert(0, normalized);
+    }
+    _deletedIds['recipes']?.remove(normalized.id);
+    _invalidateRecipeCaches();
+    _recipesSaveDebounce?.cancel();
+    _hasPendingRecipesSave = false;
+    await storage.saveRecipes(_recipes);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<void> deleteRecipe(String recipeId) async {
+    _recipes.removeWhere((r) => r.id == recipeId);
+    _mealPlanEntries.removeWhere((m) => m.recipeId == recipeId);
+    _recordDeletion('recipes', recipeId);
+    _invalidateRecipeCaches();
+    _recipesSaveDebounce?.cancel();
+    _hasPendingRecipesSave = false;
+    await storage.saveRecipes(_recipes);
+    await storage.saveMealPlan(_mealPlanEntries);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<Recipe> duplicateRecipe(Recipe original) async {
+    final now = DateTime.now().toUtc();
+    final copySuffix = _settings.isEnglish ? ' (copy)' : ' (копия)';
+    final copy = original.copyWith(
+      id: _uuid.v4(),
+      title: '${original.title}$copySuffix',
+      createdAt: now,
+      updatedAt: now,
+      viewCount: 0,
+    );
+    await saveRecipe(copy);
+    return copy;
+  }
+
+  Future<void> toggleFavorite(String recipeId) async {
+    final idx = _recipes.indexWhere((r) => r.id == recipeId);
+    if (idx < 0) return;
+    final updated = _recipes[idx].copyWith(
+      isFavorite: !_recipes[idx].isFavorite,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _recipes[idx] = updated;
+    // Update map cache in-place and keep nutrition cache intact (ingredients unchanged)
+    _recipesByIdCache?[recipeId] = updated;
+    _filteredRecipesCache = null;
+    notifyListeners();
+    _scheduleDebouncedRecipesSave();
+  }
+
+  Future<void> recordRecipeView(String recipeId) async {
+    final idx = _recipes.indexWhere((r) => r.id == recipeId);
+    if (idx < 0) return;
+    final updated = _recipes[idx].copyWith(
+      lastViewedAt: DateTime.now().toUtc(),
+      viewCount: _recipes[idx].viewCount + 1,
+    );
+    _recipes[idx] = updated;
+    _recipesByIdCache?[recipeId] = updated;
+    if (_sortMode == RecipeSortMode.popular) {
+      _filteredRecipesCache = null;
+    }
+    notifyListeners();
+    _scheduleDebouncedRecipesSave();
+  }
+
+  Future<void> clearViewHistory() async {
+    _recipes = _recipes
+        .map((r) => Recipe(
+              id: r.id,
+              title: r.title,
+              description: r.description,
+              categoryIds: r.categoryIds,
+              tagIds: r.tagIds,
+              photoUrl: r.photoUrl,
+              photoBase64: r.photoBase64,
+              placeholderColorIndex: r.placeholderColorIndex,
+              prepTimeMinutes: r.prepTimeMinutes,
+              cookTimeMinutes: r.cookTimeMinutes,
+              servings: r.servings,
+              targetYieldGrams: r.targetYieldGrams,
+              isFavorite: r.isFavorite,
+              isPrep: r.isPrep,
+              isImported: r.isImported,
+              sourceUrl: r.sourceUrl,
+              ingredients: r.ingredients,
+              steps: r.steps,
+              manualNutritionOverride: r.manualNutritionOverride,
+              createdAt: r.createdAt,
+              updatedAt: r.updatedAt,
+              lastViewedAt: null,
+              viewCount: r.viewCount,
+            ))
+        .toList();
+    _invalidateRecipeCaches(clearNutrition: false);
+    _recipesSaveDebounce?.cancel();
+    _hasPendingRecipesSave = false;
+    await storage.saveRecipes(_recipes);
+    notifyListeners();
+  }
+
+  /// Проверить, добавлен ли уже рецепт из раздела «Обзор» в книгу пользователя
+  bool isRecipeAlreadySaved(Recipe candidate) {
+    if (recipesById.containsKey(candidate.id)) return true;
+    final normTitle = candidate.title.trim().toLowerCase().replaceAll('ё', 'е');
+    return _recipes.any(
+      (r) => r.title.trim().toLowerCase().replaceAll('ё', 'е') == normTitle,
+    );
+  }
+
+  // Чекбоксы готовки в текущей сессии
+  bool isIngredientChecked(String recipeId, String ingredientId) =>
+      _checkedIngredientsByRecipe[recipeId]?.contains(ingredientId) ?? false;
+
+  void toggleIngredientChecked(String recipeId, String ingredientId) {
+    final set = _checkedIngredientsByRecipe.putIfAbsent(recipeId, () => {});
+    if (!set.add(ingredientId)) {
+      set.remove(ingredientId);
+    }
+    notifyListeners();
+  }
+
+  void clearCheckedIngredients(String recipeId) {
+    _checkedIngredientsByRecipe.remove(recipeId);
+    notifyListeners();
+  }
+
+  bool isStepCompleted(String recipeId, String stepId) =>
+      _completedStepsByRecipe[recipeId]?.contains(stepId) ?? false;
+
+  void toggleStepCompleted(String recipeId, String stepId) {
+    final set = _completedStepsByRecipe.putIfAbsent(recipeId, () => {});
+    if (!set.add(stepId)) {
+      set.remove(stepId);
+    }
+    notifyListeners();
+  }
+
+  // Пользовательское КБЖУ для продукта
+  Future<void> saveCustomNutritionEntry(
+    String ingredientName,
+    NutritionInfo per100g,
+  ) async {
+    nutritionService.setCustomEntry(ingredientName, per100g);
+    _nutritionCache.clear();
+    _filteredRecipesCache = null;
+    await storage.saveCustomNutrition(nutritionService.customEntries);
+    notifyListeners();
+  }
+
+  Future<int> lookupMissingNutritionWithAi(List<String> names) async {
+    final res = await nutritionService.lookupMissingWithAi(
+      missingNames: names,
+      settings: _settings,
+    );
+    if (res.isNotEmpty) {
+      _nutritionCache.clear();
+      _filteredRecipesCache = null;
+      await storage.saveCustomNutrition(nutritionService.customEntries);
+      notifyListeners();
+    }
+    return res.length;
+  }
+
+  // ==================== КАТЕГОРИИ И МЕТКИ ====================
+
+  Future<void> saveCategory(Category category) async {
+    final idx = _categories.indexWhere((c) => c.id == category.id);
+    if (idx >= 0) {
+      _categories[idx] = category;
+    } else {
+      _categories.add(category);
+    }
+    _deletedIds['categories']?.remove(category.id);
+    await storage.saveCategories(_categories);
+    notifyListeners();
+  }
+
+  Future<void> deleteCategory(String categoryId) async {
+    _categories.removeWhere((c) => c.id == categoryId && !c.isSystem);
+    if (_selectedCategoryId == categoryId) {
+      _selectedCategoryId = null;
+      _invalidateFilterCache();
+    }
+    _recordDeletion('categories', categoryId);
+    await storage.saveCategories(_categories);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<void> saveTag(RecipeTag tag) async {
+    final idx = _tags.indexWhere((t) => t.id == tag.id);
+    if (idx >= 0) {
+      _tags[idx] = tag;
+    } else {
+      _tags.add(tag);
+    }
+    _deletedIds['tags']?.remove(tag.id);
+    await storage.saveTags(_tags);
+    notifyListeners();
+  }
+
+  Future<void> deleteTag(String tagId) async {
+    _tags.removeWhere((t) => t.id == tagId);
+    if (_selectedTagIds.remove(tagId)) {
+      _invalidateFilterCache();
+    }
+    _recordDeletion('tags', tagId);
+    await storage.saveTags(_tags);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  // ==================== СПИСОК ПОКУПОК ====================
+
+  Future<void> addShoppingItem({
+    required String name,
+    double amount = 0,
+    String unit = 'г',
+    String? category,
+    String? recipeId,
+    String? recipeTitle,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) return;
+
+    final normName = cleanName.toLowerCase().replaceAll('ё', 'е');
+    final normUnit = unit.trim().toLowerCase();
+    final existingIdx = _shoppingItems.indexWhere(
+      (item) =>
+          !item.isChecked &&
+          item.name.toLowerCase().replaceAll('ё', 'е') == normName &&
+          item.unit.trim().toLowerCase() == normUnit,
+    );
+
+    if (existingIdx >= 0 && amount > 0) {
+      final ex = _shoppingItems[existingIdx];
+      _shoppingItems[existingIdx] = ex.copyWith(
+        amount: ex.amount + amount,
+        recipeTitle: ex.recipeTitle ?? recipeTitle,
+      );
+    } else {
+      _shoppingItems.insert(
+        0,
+        ShoppingItem(
+          id: _uuid.v4(),
+          name: cleanName,
+          amount: amount,
+          unit: unit,
+          category:
+              category ?? ChefFormatters.classifyShoppingDepartment(cleanName),
+          recipeId: recipeId,
+          recipeTitle: recipeTitle,
+        ),
+      );
+    }
+
+    await storage.saveShoppingItems(_shoppingItems);
+    notifyListeners();
+  }
+
+  Future<int> addIngredientsToShoppingList({
+    required Recipe recipe,
+    required List<Ingredient> ingredients,
+    required double scaleFactor,
+  }) async {
+    var added = 0;
+    for (final ing in ingredients) {
+      await addShoppingItem(
+        name: ing.name,
+        amount: ing.amount * scaleFactor,
+        unit: ing.unit,
+        recipeId: recipe.id,
+        recipeTitle: recipe.title,
+      );
+      added++;
+    }
+    return added;
+  }
+
+  Future<void> toggleShoppingItem(String id) async {
+    final idx = _shoppingItems.indexWhere((e) => e.id == id);
+    if (idx < 0) return;
+    _shoppingItems[idx] = _shoppingItems[idx].copyWith(
+      isChecked: !_shoppingItems[idx].isChecked,
+    );
+    await storage.saveShoppingItems(_shoppingItems);
+    notifyListeners();
+  }
+
+  Future<void> updateShoppingItemAmount(String id, double amount, String unit) async {
+    final idx = _shoppingItems.indexWhere((e) => e.id == id);
+    if (idx < 0) return;
+    _shoppingItems[idx] = _shoppingItems[idx].copyWith(amount: amount, unit: unit);
+    await storage.saveShoppingItems(_shoppingItems);
+    notifyListeners();
+  }
+
+  Future<void> removeShoppingItem(String id) async {
+    _shoppingItems.removeWhere((e) => e.id == id);
+    _recordDeletion('shopping', id);
+    await storage.saveShoppingItems(_shoppingItems);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<void> restoreShoppingItem(ShoppingItem item) async {
+    if (_shoppingItems.any((e) => e.id == item.id)) return;
+    _shoppingItems.insert(0, item);
+    _deletedIds['shopping']?.remove(item.id);
+    await storage.saveShoppingItems(_shoppingItems);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<void> clearCheckedShoppingItems() async {
+    final removed = _shoppingItems.where((e) => e.isChecked).map((e) => e.id).toList();
+    for (final id in removed) {
+      _recordDeletion('shopping', id);
+    }
+    _shoppingItems.removeWhere((e) => e.isChecked);
+    await storage.saveShoppingItems(_shoppingItems);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  // ==================== КАЛЕНДАРЬ МЕНЮ ====================
+
+  List<MealPlanEntry> entriesForDate(DateTime date) {
+    final target = DateTime(date.year, date.month, date.day);
+    return _mealPlanEntries
+        .where((e) =>
+            e.date.year == target.year &&
+            e.date.month == target.month &&
+            e.date.day == target.day)
+        .toList();
+  }
+
+  Future<void> addMealPlanEntry(MealPlanEntry entry) async {
+    _mealPlanEntries.add(entry);
+    _deletedIds['mealPlan']?.remove(entry.id);
+    await storage.saveMealPlan(_mealPlanEntries);
+    notifyListeners();
+  }
+
+  Future<void> removeMealPlanEntry(String id) async {
+    _mealPlanEntries.removeWhere((e) => e.id == id);
+    _recordDeletion('mealPlan', id);
+    await storage.saveMealPlan(_mealPlanEntries);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  Future<int> sendMealPlanRangeToShopping(DateTime start, DateTime end) async {
+    final s = DateTime(start.year, start.month, start.day);
+    final e = DateTime(end.year, end.month, end.day);
+    var totalAdded = 0;
+
+    for (final entry in _mealPlanEntries) {
+      final d = entry.normalizedDate;
+      if (d.isBefore(s) || d.isAfter(e)) continue;
+      final recipe = getRecipeById(entry.recipeId);
+      if (recipe == null) continue;
+      final scale = recipe.servings > 0 ? entry.servings / recipe.servings : 1.0;
+      totalAdded += await addIngredientsToShoppingList(
+        recipe: recipe,
+        ingredients: recipe.ingredients,
+        scaleFactor: scale,
+      );
+    }
+    return totalAdded;
+  }
+
+  // ==================== ЗАМЕТКИ ШЕФА ====================
+
+  Future<void> saveNote(ChefNote note) async {
+    final updated = note.copyWith(updatedAt: DateTime.now().toUtc());
+    final idx = _notes.indexWhere((n) => n.id == updated.id);
+    if (idx >= 0) {
+      _notes[idx] = updated;
+    } else {
+      _notes.insert(0, updated);
+    }
+    _deletedIds['notes']?.remove(updated.id);
+    await storage.saveNotes(_notes);
+    notifyListeners();
+  }
+
+  Future<void> toggleNotePin(String id) async {
+    final idx = _notes.indexWhere((n) => n.id == id);
+    if (idx < 0) return;
+    _notes[idx] = _notes[idx].copyWith(
+      isPinned: !_notes[idx].isPinned,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await storage.saveNotes(_notes);
+    notifyListeners();
+  }
+
+  Future<void> deleteNote(String id) async {
+    _notes.removeWhere((n) => n.id == id);
+    _recordDeletion('notes', id);
+    await storage.saveNotes(_notes);
+    await storage.saveDeletedIds(_deletedIds);
+    notifyListeners();
+  }
+
+  // ==================== ТАЙМЕРЫ (ДЕЛЕГАЦИЯ БЕЗ REBUILD APPPROVIDER) ====================
+
+  KitchenTimer startTimer({
+    required String label,
+    required int durationSeconds,
+    String? recipeId,
+    String? recipeTitle,
+  }) {
+    final created = timerService.startNewTimer(
+      label: label,
+      durationSeconds: durationSeconds,
+      recipeId: recipeId,
+      recipeTitle: recipeTitle,
+    );
+    unawaited(storage.saveTimers(timerService.timers));
+    return created;
+  }
+
+  void toggleTimerPause(String id) {
+    timerService.toggleStartPause(id);
+    unawaited(storage.saveTimers(timerService.timers));
+  }
+
+  void addTimerSeconds(String id, int delta) {
+    timerService.addSeconds(id, delta);
+    unawaited(storage.saveTimers(timerService.timers));
+  }
+
+  void resetTimer(String id) {
+    timerService.resetTimer(id);
+    unawaited(storage.saveTimers(timerService.timers));
+  }
+
+  void removeTimer(String id) {
+    timerService.removeTimer(id);
+    unawaited(storage.saveTimers(timerService.timers));
+  }
+
+  // ==================== НАСТРОЙКИ, ТЕМА И ЯЗЫК ====================
+
+  Future<void> updateSettings(AppSettings updated) async {
+    _settings = updated;
+    await storage.saveSettings(_settings);
+    notifyListeners();
+  }
+
+  Future<void> toggleThemeQuick() async {
+    final nextMode = _settings.themeMode == AppThemeMode.light
+        ? AppThemeMode.dark
+        : AppThemeMode.light;
+    await updateSettings(_settings.copyWith(themeMode: nextMode));
+  }
+
+  Future<void> setLocaleCode(String code) async {
+    final normalized = AppSettings.normalizeLocaleCode(code);
+    if (_settings.localeCode == normalized) return;
+    await updateSettings(_settings.copyWith(localeCode: normalized));
+  }
+
+  Future<void> toggleLocaleQuick() async {
+    final next = _settings.localeCode == 'ru' ? 'en' : 'ru';
+    await setLocaleCode(next);
+  }
+
+  Future<void> setCookingMode(String mode) async {
+    final normalized = AppSettings.normalizeCookingMode(mode);
+    if (_settings.cookingMode == normalized) return;
+    await updateSettings(_settings.copyWith(cookingMode: normalized));
+  }
+
+  Future<void> setStoragePreference(String pref) async {
+    final normalized = AppSettings.normalizeStoragePreference(pref);
+    if (_settings.storagePreference == normalized) return;
+    await updateSettings(_settings.copyWith(storagePreference: normalized));
+  }
+
+  Future<void> setDeveloperModeEnabled(bool enabled) async {
+    if (_settings.developerModeEnabled == enabled) return;
+    await updateSettings(_settings.copyWith(developerModeEnabled: enabled));
+  }
+
+  Future<void> completeOnboarding({
+    String? localeCode,
+    AppThemeMode? themeMode,
+    String? storagePreference,
+    String? cookingMode,
+  }) async {
+    await updateSettings(
+      _settings.copyWith(
+        hasCompletedOnboarding: true,
+        localeCode: localeCode,
+        themeMode: themeMode,
+        storagePreference: storagePreference,
+        cookingMode: cookingMode,
+      ),
+    );
+  }
+
+  // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================
+
+  ChefBookBackupPayload buildBackupPayload() {
+    return ChefBookBackupPayload(
+      schemaVersion: StorageRepository.currentSchemaVersion,
+      exportedAt: DateTime.now().toUtc(),
+      appVersion: UpdateService.currentVersion,
+      recipes: _recipes,
+      categories: _categories,
+      tags: _tags,
+      shoppingItems: _shoppingItems,
+      mealPlanEntries: _mealPlanEntries,
+      notes: _notes,
+      deletedIds: _deletedIds,
+    );
+  }
+
+  String exportBackupJsonPretty() {
+    const encoder = JsonEncoder.withIndent('  ');
+    return encoder.convert(buildBackupPayload().toJson());
+  }
+
+  Future<SyncResult> importBackupJson(
+    String rawJson, {
+    bool merge = true,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final isEn = _settings.isEnglish;
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map<String, dynamic>) {
+        return SyncResult(
+          success: false,
+          message: isEn
+              ? 'Invalid backup file format (expected JSON object)'
+              : 'Некорректный формат файла бэкапа (ожидается JSON-объект)',
+          timestamp: now,
+        );
+      }
+      final incoming = ChefBookBackupPayload.fromJson(decoded);
+      final target = merge
+          ? GoogleDriveSyncService.mergePayloads(
+              local: buildBackupPayload(),
+              remote: incoming,
+            )
+          : incoming;
+
+      await _applyPayload(target);
+      await updateSettings(
+        _settings.copyWith(
+          lastSyncAt: now,
+          lastSyncStatus: isEn
+              ? 'Backup restored (${merge ? 'merged' : 'replaced'}): ${target.recipes.length} recipes'
+              : 'База обновлена (${merge ? 'объединено' : 'заменено'}): ${target.recipes.length} рец.',
+        ),
+      );
+      return SyncResult(
+        success: true,
+        message: isEn
+            ? 'Restored (${merge ? 'merged' : 'replaced'}): ${target.recipes.length} recipes, ${target.notes.length} notes'
+            : 'Восстановлено (${merge ? 'объединено' : 'заменено'}): ${target.recipes.length} рецептов, ${target.notes.length} заметок',
+        recipesMerged: target.recipes.length,
+        notesMerged: target.notes.length,
+        timestamp: now,
+        mergedPayload: target,
+      );
+    } catch (e) {
+      return SyncResult(
+        success: false,
+        message: isEn ? 'File read error: $e' : 'Ошибка чтения файла: $e',
+        timestamp: now,
+      );
+    }
+  }
+
+  Future<({bool success, String message})> signInGoogle() async {
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      final res = await driveSyncService.signIn(_settings);
+      if (res.success && res.email != null) {
+        await updateSettings(
+          _settings.copyWith(connectedGoogleEmail: res.email),
+        );
+      }
+      return (success: res.success, message: res.message);
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOutGoogle() async {
+    await driveSyncService.signOut();
+    await updateSettings(
+      _settings.copyWith(clearConnectedGoogleEmail: true),
+    );
+  }
+
+  Future<SyncResult> syncWithGoogleDrive() async {
+    _isSyncing = true;
+    notifyListeners();
+    try {
+      await flushPendingSaves();
+      final result = await driveSyncService.syncWithDrive(
+        localPayload: buildBackupPayload(),
+        settings: _settings,
+      );
+      if (result.success && result.mergedPayload != null) {
+        await _applyPayload(result.mergedPayload!);
+        await updateSettings(
+          _settings.copyWith(
+            connectedGoogleEmail:
+                driveSyncService.currentUser?.email ?? _settings.connectedGoogleEmail,
+            lastSyncAt: result.timestamp,
+            lastSyncStatus: result.message,
+          ),
+        );
+      } else {
+        await updateSettings(
+          _settings.copyWith(lastSyncStatus: result.message),
+        );
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> resetToDemoData() async {
+    _categories = List<Category>.from(ChefSeedData.categories);
+    _tags = List<RecipeTag>.from(ChefSeedData.tags);
+    _recipes = ChefSeedData.buildSeedRecipes();
+    _notes = ChefSeedData.buildSeedNotes();
+    _mealPlanEntries = ChefSeedData.buildSeedMealPlan();
+    _deletedIds = {};
+    _invalidateRecipeCaches();
+    _recipesSaveDebounce?.cancel();
+    _hasPendingRecipesSave = false;
+    await storage.saveFullPayload(buildBackupPayload());
+    resetAllFilters();
+    notifyListeners();
+  }
+
+  Future<void> _applyPayload(ChefBookBackupPayload payload) async {
+    _recipes = List<Recipe>.from(payload.recipes);
+    _categories = payload.categories.isNotEmpty
+        ? List<Category>.from(payload.categories)
+        : List<Category>.from(ChefSeedData.categories);
+    _tags = List<RecipeTag>.from(payload.tags);
+    _shoppingItems = List<ShoppingItem>.from(payload.shoppingItems);
+    _mealPlanEntries = List<MealPlanEntry>.from(payload.mealPlanEntries);
+    _notes = List<ChefNote>.from(payload.notes);
+    _deletedIds = payload.deletedIds.map(
+      (k, v) => MapEntry(k, Map<String, String>.from(v)),
+    );
+    _invalidateRecipeCaches();
+    _recipesSaveDebounce?.cancel();
+    _hasPendingRecipesSave = false;
+    await storage.saveFullPayload(payload);
+    notifyListeners();
+  }
+
+  void _recordDeletion(String bucket, String id) {
+    final map = _deletedIds.putIfAbsent(bucket, () => {});
+    map[id] = DateTime.now().toUtc().toIso8601String();
+  }
+}

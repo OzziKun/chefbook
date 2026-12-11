@@ -1,0 +1,43 @@
+name: Build iOS IPA (macOS Cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_note:
+        description: 'Release note / build label'
+        required: false
+        default: 'ChefBook iOS Test Build'
+
+jobs:
+  build_ios:
+    name: Build iOS (No Codesign IPA)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS Release (unsigned .app)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package ChefBook-unsigned.ipa
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -r -y ChefBook-unsigned.ipa Payload
+
+      - name: Upload ChefBook-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChefBook-iOS-IPA
+          path: build/ios/ipa/ChefBook-unsigned.ipa
+          retention-days: 30

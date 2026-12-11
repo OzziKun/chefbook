@@ -1,0 +1,266 @@
+import 'package:material_ui/material_ui.dart';
+
+enum AppThemeMode {
+  dark('Тёмная'),
+  light('Светлая'),
+  system('Система');
+
+  const AppThemeMode(this.label);
+  final String label;
+
+  ThemeMode toFlutterThemeMode() {
+    switch (this) {
+      case AppThemeMode.dark:
+        return ThemeMode.dark;
+      case AppThemeMode.light:
+        return ThemeMode.light;
+      case AppThemeMode.system:
+        return ThemeMode.system;
+    }
+  }
+
+  static AppThemeMode fromString(String? value) {
+    return AppThemeMode.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => AppThemeMode.dark,
+    );
+  }
+}
+
+enum AiProvider {
+  gemini('Google Gemini'),
+  openai('OpenAI');
+
+  const AiProvider(this.label);
+  final String label;
+
+  String get defaultModel =>
+      this == AiProvider.gemini ? 'gemini-2.5-flash' : 'gpt-4o-mini';
+
+  static AiProvider fromString(String? value) {
+    return AiProvider.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => AiProvider.gemini,
+    );
+  }
+}
+
+/// Настройки приложения ChefBook
+class AppSettings {
+  static const String cookingModePro = 'pro';
+  static const String cookingModeHome = 'home';
+
+  static const String storageLocal = 'local';
+  static const String storageGoogleDrive = 'google_drive';
+  static const String storageICloud = 'icloud';
+
+  final AppThemeMode themeMode;
+  final String localeCode; // 'ru' | 'en'
+  final AiProvider aiProvider;
+  final String aiApiKey;
+  final String aiModel;
+  final bool autoTranslateImports;
+  final bool autoCalculateNutritionWithAi;
+  final String googleDriveFolderName;
+  final bool googleDriveUseAppData;
+  final String? googleClientIdWeb;
+  final String? connectedGoogleEmail;
+  final DateTime? lastSyncAt;
+  final String? lastSyncStatus;
+  final bool defaultGridView;
+  final bool cookModeKeepScreenOn;
+  final bool autoSyncOnChanges;
+  final String? customUpdateManifestUrl;
+  final bool autoCheckUpdates;
+  final bool hasCompletedOnboarding;
+  final String cookingMode; // 'pro' | 'home'
+  final String storagePreference; // 'local' | 'google_drive' | 'icloud'
+  final bool developerModeEnabled;
+
+  const AppSettings({
+    this.themeMode = AppThemeMode.dark,
+    this.localeCode = 'ru',
+    this.aiProvider = AiProvider.gemini,
+    this.aiApiKey = '',
+    this.aiModel = 'gemini-2.5-flash',
+    this.autoTranslateImports = true,
+    this.autoCalculateNutritionWithAi = false,
+    this.googleDriveFolderName = 'ChefBook',
+    this.googleDriveUseAppData = false,
+    this.googleClientIdWeb,
+    this.connectedGoogleEmail,
+    this.lastSyncAt,
+    this.lastSyncStatus,
+    this.defaultGridView = true,
+    this.cookModeKeepScreenOn = true,
+    this.autoSyncOnChanges = false,
+    this.customUpdateManifestUrl,
+    this.autoCheckUpdates = true,
+    this.hasCompletedOnboarding = false,
+    this.cookingMode = cookingModePro,
+    this.storagePreference = storageLocal,
+    this.developerModeEnabled = false,
+  });
+
+  bool get hasAiKey => aiApiKey.trim().isNotEmpty;
+  bool get isEnglish => localeCode == 'en';
+  bool get isProMode => cookingMode != cookingModeHome;
+  bool get isHomeMode => cookingMode == cookingModeHome;
+
+  static String normalizeLocaleCode(String? raw) {
+    final code = (raw ?? 'ru').trim().toLowerCase();
+    return code == 'en' ? 'en' : 'ru';
+  }
+
+  /// Определить стартовый язык по коду языка ОС:
+  /// RU для русского, украинского, белорусского, казахского; EN для остальных.
+  static String detectLocaleForLanguageCode(String? languageCode) {
+    final code = (languageCode ?? '').trim().toLowerCase();
+    if (code.isEmpty) return 'ru';
+    const ruFamily = {'ru', 'uk', 'be', 'kk'};
+    return ruFamily.contains(code) ? 'ru' : 'en';
+  }
+
+  static String normalizeCookingMode(String? raw) {
+    final mode = (raw ?? cookingModePro).trim().toLowerCase();
+    return mode == cookingModeHome ? cookingModeHome : cookingModePro;
+  }
+
+  static String normalizeStoragePreference(String? raw) {
+    final pref = (raw ?? storageLocal).trim().toLowerCase();
+    if (pref == storageGoogleDrive || pref == storageICloud) return pref;
+    return storageLocal;
+  }
+
+  AppSettings copyWith({
+    AppThemeMode? themeMode,
+    String? localeCode,
+    AiProvider? aiProvider,
+    String? aiApiKey,
+    String? aiModel,
+    bool? autoTranslateImports,
+    bool? autoCalculateNutritionWithAi,
+    String? googleDriveFolderName,
+    bool? googleDriveUseAppData,
+    String? googleClientIdWeb,
+    bool clearGoogleClientIdWeb = false,
+    String? connectedGoogleEmail,
+    bool clearConnectedGoogleEmail = false,
+    DateTime? lastSyncAt,
+    String? lastSyncStatus,
+    bool? defaultGridView,
+    bool? cookModeKeepScreenOn,
+    bool? autoSyncOnChanges,
+    String? customUpdateManifestUrl,
+    bool clearCustomUpdateManifestUrl = false,
+    bool? autoCheckUpdates,
+    bool? hasCompletedOnboarding,
+    String? cookingMode,
+    String? storagePreference,
+    bool? developerModeEnabled,
+  }) {
+    return AppSettings(
+      themeMode: themeMode ?? this.themeMode,
+      localeCode: localeCode != null
+          ? normalizeLocaleCode(localeCode)
+          : this.localeCode,
+      aiProvider: aiProvider ?? this.aiProvider,
+      aiApiKey: aiApiKey ?? this.aiApiKey,
+      aiModel: aiModel ?? this.aiModel,
+      autoTranslateImports: autoTranslateImports ?? this.autoTranslateImports,
+      autoCalculateNutritionWithAi:
+          autoCalculateNutritionWithAi ?? this.autoCalculateNutritionWithAi,
+      googleDriveFolderName:
+          googleDriveFolderName ?? this.googleDriveFolderName,
+      googleDriveUseAppData:
+          googleDriveUseAppData ?? this.googleDriveUseAppData,
+      googleClientIdWeb: clearGoogleClientIdWeb
+          ? null
+          : (googleClientIdWeb ?? this.googleClientIdWeb),
+      connectedGoogleEmail: clearConnectedGoogleEmail
+          ? null
+          : (connectedGoogleEmail ?? this.connectedGoogleEmail),
+      lastSyncAt: lastSyncAt ?? this.lastSyncAt,
+      lastSyncStatus: lastSyncStatus ?? this.lastSyncStatus,
+      defaultGridView: defaultGridView ?? this.defaultGridView,
+      cookModeKeepScreenOn: cookModeKeepScreenOn ?? this.cookModeKeepScreenOn,
+      autoSyncOnChanges: autoSyncOnChanges ?? this.autoSyncOnChanges,
+      customUpdateManifestUrl: clearCustomUpdateManifestUrl
+          ? null
+          : (customUpdateManifestUrl ?? this.customUpdateManifestUrl),
+      autoCheckUpdates: autoCheckUpdates ?? this.autoCheckUpdates,
+      hasCompletedOnboarding:
+          hasCompletedOnboarding ?? this.hasCompletedOnboarding,
+      cookingMode: cookingMode != null
+          ? normalizeCookingMode(cookingMode)
+          : this.cookingMode,
+      storagePreference: storagePreference != null
+          ? normalizeStoragePreference(storagePreference)
+          : this.storagePreference,
+      developerModeEnabled: developerModeEnabled ?? this.developerModeEnabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'themeMode': themeMode.name,
+        'localeCode': localeCode,
+        'aiProvider': aiProvider.name,
+        'aiApiKey': aiApiKey,
+        'aiModel': aiModel,
+        'autoTranslateImports': autoTranslateImports,
+        'autoCalculateNutritionWithAi': autoCalculateNutritionWithAi,
+        'googleDriveFolderName': googleDriveFolderName,
+        'googleDriveUseAppData': googleDriveUseAppData,
+        if (googleClientIdWeb != null) 'googleClientIdWeb': googleClientIdWeb,
+        if (connectedGoogleEmail != null)
+          'connectedGoogleEmail': connectedGoogleEmail,
+        if (lastSyncAt != null)
+          'lastSyncAt': lastSyncAt!.toUtc().toIso8601String(),
+        if (lastSyncStatus != null) 'lastSyncStatus': lastSyncStatus,
+        'defaultGridView': defaultGridView,
+        'cookModeKeepScreenOn': cookModeKeepScreenOn,
+        'autoSyncOnChanges': autoSyncOnChanges,
+        if (customUpdateManifestUrl != null)
+          'customUpdateManifestUrl': customUpdateManifestUrl,
+        'autoCheckUpdates': autoCheckUpdates,
+        'hasCompletedOnboarding': hasCompletedOnboarding,
+        'cookingMode': cookingMode,
+        'storagePreference': storagePreference,
+        'developerModeEnabled': developerModeEnabled,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final provider = AiProvider.fromString(json['aiProvider']?.toString());
+    final connectedEmail = json['connectedGoogleEmail']?.toString();
+    final rawStorage = json['storagePreference']?.toString();
+    return AppSettings(
+      themeMode: AppThemeMode.fromString(json['themeMode']?.toString()),
+      localeCode: normalizeLocaleCode(json['localeCode']?.toString()),
+      aiProvider: provider,
+      aiApiKey: json['aiApiKey']?.toString() ?? '',
+      aiModel: json['aiModel']?.toString() ?? provider.defaultModel,
+      autoTranslateImports: json['autoTranslateImports'] != false,
+      autoCalculateNutritionWithAi:
+          json['autoCalculateNutritionWithAi'] == true,
+      googleDriveFolderName:
+          json['googleDriveFolderName']?.toString() ?? 'ChefBook',
+      googleDriveUseAppData: json['googleDriveUseAppData'] == true,
+      googleClientIdWeb: json['googleClientIdWeb']?.toString(),
+      connectedGoogleEmail: connectedEmail,
+      lastSyncAt:
+          DateTime.tryParse(json['lastSyncAt']?.toString() ?? '')?.toUtc(),
+      lastSyncStatus: json['lastSyncStatus']?.toString(),
+      defaultGridView: json['defaultGridView'] != false,
+      cookModeKeepScreenOn: json['cookModeKeepScreenOn'] != false,
+      autoSyncOnChanges: json['autoSyncOnChanges'] == true,
+      customUpdateManifestUrl: json['customUpdateManifestUrl']?.toString(),
+      autoCheckUpdates: json['autoCheckUpdates'] != false,
+      hasCompletedOnboarding: json['hasCompletedOnboarding'] == true,
+      cookingMode: normalizeCookingMode(json['cookingMode']?.toString()),
+      storagePreference: rawStorage != null
+          ? normalizeStoragePreference(rawStorage)
+          : (connectedEmail != null ? storageGoogleDrive : storageLocal),
+      developerModeEnabled: json['developerModeEnabled'] == true,
+    );
+  }
+}
