@@ -13,6 +13,7 @@ import '../models/recipe.dart';
 import '../models/recipe_step.dart';
 import '../providers/app_provider.dart';
 import '../services/ingredient_parser.dart';
+import '../services/unit_converter_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/recipe_cover.dart';
@@ -34,21 +35,6 @@ class RecipeEditorScreen extends StatefulWidget {
 
 class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
   static const _uuid = Uuid();
-  static const List<String> _units = [
-    'г',
-    'кг',
-    'мл',
-    'л',
-    'шт',
-    'ст.л.',
-    'ч.л.',
-    'стакан',
-    'зубчик',
-    'щепотка',
-    'пучок',
-    'банк',
-    'по вкусу',
-  ];
 
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _titleCtrl;
@@ -124,7 +110,12 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
         _ingredients.add(_EditableIngredient.fromModel(ing));
       }
     } else {
-      _ingredients.add(_EditableIngredient.empty());
+      final localeCode = context.read<AppProvider>().settings.localeCode;
+      _ingredients.add(
+        _EditableIngredient.empty(
+          defaultUnit: UnitConverterService.defaultUnitForLocale(localeCode),
+        ),
+      );
     }
 
     if (r != null && r.steps.isNotEmpty) {
@@ -485,7 +476,13 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: () => setState(
-                    () => _ingredients.add(_EditableIngredient.empty()),
+                    () => _ingredients.add(
+                      _EditableIngredient.empty(
+                        defaultUnit: UnitConverterService.defaultUnitForLocale(
+                          s.localeCode,
+                        ),
+                      ),
+                    ),
                   ),
                   icon: const Icon(Icons.add_rounded),
                   label: Text(s.addIngredientBtn),
@@ -670,15 +667,38 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   flex: 2,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _units.contains(item.unit) ? item.unit : 'г',
-                    decoration: InputDecoration(labelText: s.unitShortLabel),
-                    items: [
-                      for (final u in _units)
-                        DropdownMenuItem(value: u, child: Text(u)),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => item.unit = v);
+                  child: Builder(
+                    builder: (_) {
+                      final unitOptions = List<String>.from(
+                        UnitConverterService.editorUnitsForLocale(s.localeCode),
+                      );
+                      final localizedCurrent =
+                          UnitConverterService.localizeUnit(
+                        item.unit,
+                        s.localeCode,
+                      );
+                      final currentUnit = localizedCurrent.trim().isNotEmpty
+                          ? localizedCurrent
+                          : UnitConverterService.defaultUnitForLocale(
+                              s.localeCode,
+                            );
+                      if (!unitOptions.contains(currentUnit)) {
+                        unitOptions.insert(0, currentUnit);
+                      }
+                      return DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          'unit_${item.id}_${s.localeCode}_$currentUnit',
+                        ),
+                        initialValue: currentUnit,
+                        decoration: InputDecoration(labelText: s.unitShortLabel),
+                        items: [
+                          for (final u in unitOptions)
+                            DropdownMenuItem(value: u, child: Text(u)),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => item.unit = v);
+                        },
+                      );
                     },
                   ),
                 ),
@@ -1203,7 +1223,9 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                                 nameCtrl:
                                     TextEditingController(text: prep.title),
                                 amountCtrl: TextEditingController(text: '100'),
-                                unit: 'г',
+                                unit: UnitConverterService.defaultUnitForLocale(
+                                  s.localeCode,
+                                ),
                                 noteCtrl: TextEditingController(
                                   text: s.isEn ? 'prep' : 'заготовка',
                                 ),
@@ -1421,11 +1443,12 @@ class _EditableIngredient {
   })  : coldLossCtrl = coldLossCtrl ?? TextEditingController(),
         hotLossCtrl = hotLossCtrl ?? TextEditingController();
 
-  factory _EditableIngredient.empty() => _EditableIngredient(
+  factory _EditableIngredient.empty({String defaultUnit = 'г'}) =>
+      _EditableIngredient(
         id: _uuid.v4(),
         nameCtrl: TextEditingController(),
         amountCtrl: TextEditingController(),
-        unit: 'г',
+        unit: defaultUnit,
         noteCtrl: TextEditingController(),
       );
 

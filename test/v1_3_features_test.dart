@@ -191,5 +191,21 @@ void main() {
       expect(ns.findEntry('безглютеновая мука'), isNotNull);
       expect(ns.findEntry('shiitake'), isNotNull);
     });
+
+    test('Editor unit picker & formatters localize units cleanly for EN and RU', () {
+      final enUnits = UnitConverterService.editorUnitsForLocale('en');
+      expect(enUnits, containsAll(['g', 'kg', 'ml', 'L', 'oz', 'lb', 'cup', 'tbsp', 'tsp', 'pinch', 'to taste']));
+      expect(enUnits, isNot(contains('г')));
+      expect(enUnits, isNot(contains('щепотка')));
+
+      final ruUnits = UnitConverterService.editorUnitsForLocale('ru');
+      expect(ruUnits, containsAll(['г', 'кг', 'мл', 'л', 'ст.л.', 'ч.л.', 'щепотка', 'по вкусу']));
+
+      expect(UnitConverterService.localizeUnit('щепотка', 'en'), 'pinch');
+      expect(UnitConverterService.localizeUnit('ст.л.', 'en'), 'tbsp');
+      expect(UnitConverterService.localizeUnit('ч.л.', 'en'), 'tsp');
+      expect(UnitConverterService.localizeUnit('стакан', 'en'), 'cup');
+      expect(UnitConverterService.localizeUnit('pinch', 'ru'), 'щепотка');
+    });
   });
 }

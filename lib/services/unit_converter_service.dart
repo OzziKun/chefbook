@@ -21,43 +21,137 @@ class ConvertedMeasure {
 /// Умный конвертер мер (г/мл/°C <-> cups/tbsp/tsp/oz/°F) на основе плотностей из NutritionDatabase
 /// + офлайн-определитель языка рецепта и словарный перевод ингредиентов (RU <-> EN).
 abstract final class UnitConverterService {
+  static const List<String> editorUnitsRu = [
+    'г',
+    'кг',
+    'мл',
+    'л',
+    'шт',
+    'ст.л.',
+    'ч.л.',
+    'стакан',
+    'зубчик',
+    'щепотка',
+    'пучок',
+    'банк',
+    'по вкусу',
+    'oz',
+    'lb',
+  ];
+
+  static const List<String> editorUnitsEn = [
+    'g',
+    'kg',
+    'ml',
+    'L',
+    'oz',
+    'lb',
+    'cup',
+    'tbsp',
+    'tsp',
+    'pcs',
+    'clove',
+    'pinch',
+    'bunch',
+    'can',
+    'to taste',
+  ];
+
+  static List<String> editorUnitsForLocale(String localeCode) =>
+      localeCode == 'en' ? editorUnitsEn : editorUnitsRu;
+
+  static String defaultUnitForLocale(String localeCode) =>
+      localeCode == 'en' ? 'g' : 'г';
+
   static const Map<String, String> _unitToEn = {
     'г': 'g',
     'гр': 'g',
+    'гр.': 'g',
+    'g': 'g',
+    'gr': 'g',
     'кг': 'kg',
+    'kg': 'kg',
     'мл': 'ml',
+    'ml': 'ml',
     'л': 'L',
+    'l': 'L',
     'шт': 'pcs',
+    'шт.': 'pcs',
+    'pcs': 'pcs',
+    'pc': 'pcs',
     'ч.л.': 'tsp',
+    'ч.л': 'tsp',
+    'ч л': 'tsp',
+    'tsp': 'tsp',
     'ст.л.': 'tbsp',
+    'ст.л': 'tbsp',
+    'ст л': 'tbsp',
+    'tbsp': 'tbsp',
     'стакан': 'cup',
+    'стакана': 'cup',
+    'стаканов': 'cup',
+    'cup': 'cup',
+    'cups': 'cup',
     'зубчик': 'clove',
+    'зуб.': 'clove',
+    'зуб': 'clove',
+    'clove': 'clove',
     'щепотка': 'pinch',
+    'щепотки': 'pinch',
+    'pinch': 'pinch',
     'пучок': 'bunch',
+    'пучка': 'bunch',
+    'bunch': 'bunch',
     'банк': 'can',
+    'банка': 'can',
+    'can': 'can',
     'кап.': 'drops',
     'см': 'cm',
+    'oz': 'oz',
+    'lb': 'lb',
     'по вкусу': 'to taste',
+    'to taste': 'to taste',
   };
 
   static const Map<String, String> _unitToRu = {
+    'г': 'г',
+    'гр': 'г',
+    'гр.': 'г',
     'g': 'г',
     'gr': 'г',
+    'кг': 'кг',
     'kg': 'кг',
+    'мл': 'мл',
     'ml': 'мл',
+    'л': 'л',
     'l': 'л',
+    'шт': 'шт',
+    'шт.': 'шт',
     'pcs': 'шт',
     'pc': 'шт',
+    'ч.л.': 'ч.л.',
+    'ч.л': 'ч.л.',
     'tsp': 'ч.л.',
+    'ст.л.': 'ст.л.',
+    'ст.л': 'ст.л.',
     'tbsp': 'ст.л.',
+    'стакан': 'стакан',
     'cup': 'стакан',
     'cups': 'стакан',
+    'зубчик': 'зубчик',
     'clove': 'зубчик',
+    'щепотка': 'щепотка',
     'pinch': 'щепотка',
+    'пучок': 'пучок',
     'bunch': 'пучок',
+    'банк': 'банк',
+    'банка': 'банк',
     'can': 'банк',
     'drops': 'кап.',
     'cm': 'см',
+    'oz': 'oz',
+    'lb': 'lb',
+    'по вкусу': 'по вкусу',
     'to taste': 'по вкусу',
   };
 
@@ -94,6 +188,7 @@ abstract final class UnitConverterService {
   /// Локализовать подпись единицы измерения для отображения
   static String localizeUnit(String unit, String localeCode) {
     final low = unit.trim().toLowerCase();
+    if (low.isEmpty) return '';
     if (localeCode == 'en') {
       return _unitToEn[low] ?? unit;
     }
