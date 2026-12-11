@@ -10,6 +10,7 @@ import '../models/kitchen_timer.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
+import '../models/recipe_book.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
 
@@ -20,6 +21,7 @@ class StorageRepository {
   static const _kSchemaVersion = 'chefbook_schema_version';
   static const _kInitialized = 'chefbook_initialized_v1';
   static const _kRecipes = 'chefbook_recipes_v1';
+  static const _kBooks = 'chefbook_books_v1';
   static const _kCategories = 'chefbook_categories_v1';
   static const _kTags = 'chefbook_tags_v1';
   static const _kShopping = 'chefbook_shopping_v1';
@@ -68,6 +70,33 @@ class StorageRepository {
       final prefs = await _ensurePrefs();
       final encoded = jsonEncode(recipes.map((e) => e.toJson()).toList());
       return await prefs.setString(_kRecipes, encoded);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<RecipeBook>> loadBooks() async {
+    final prefs = await _ensurePrefs();
+    final raw = prefs.getString(_kBooks);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .whereType<Map>()
+          .map((e) => RecipeBook.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<bool> saveBooks(List<RecipeBook> books) async {
+    try {
+      final prefs = await _ensurePrefs();
+      return await prefs.setString(
+        _kBooks,
+        jsonEncode(books.map((e) => e.toJson()).toList()),
+      );
     } catch (_) {
       return false;
     }
@@ -325,6 +354,9 @@ class StorageRepository {
 
   Future<void> saveFullPayload(ChefBookBackupPayload payload) async {
     await saveRecipes(payload.recipes);
+    if (payload.books.isNotEmpty) {
+      await saveBooks(payload.books);
+    }
     await saveCategories(payload.categories);
     await saveTags(payload.tags);
     await saveShoppingItems(payload.shoppingItems);

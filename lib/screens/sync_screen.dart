@@ -10,6 +10,7 @@ import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
 import '../models/backup_payload.dart';
 import '../models/recipe_card_payload.dart';
+import '../models/recipe_book.dart';
 import '../providers/app_provider.dart';
 import '../services/update_service.dart';
 import '../theme/chef_theme.dart';
@@ -588,10 +589,80 @@ class SyncScreen extends StatelessWidget {
       ),
     );
     if (mode == null) return;
+
+    String? targetBookId;
+    if (mode == 'merge' && context.mounted) {
+      final pick = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text(s.importIntoBookTitle),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, '__keep__'),
+              child: Text(s.importKeepBookOption),
+            ),
+            for (final b in provider.books)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, b.id),
+                child: Text(provider.bookDisplayName(b)),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, '__new__'),
+              child: Text(s.importCreateNewBookOption),
+            ),
+          ],
+        ),
+      );
+      if (pick == null) return;
+      if (pick == '__new__') {
+        if (!context.mounted) return;
+        final ctrl = TextEditingController();
+        final name = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(s.createBookTitle),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(labelText: s.bookNameLabel),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(s.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+                child: Text(s.save),
+              ),
+            ],
+          ),
+        );
+        if (name == null || name.isEmpty) return;
+        final now = DateTime.now().toUtc();
+        final book = await provider.saveBook(
+          RecipeBook(
+            id: 'book_${now.microsecondsSinceEpoch}',
+            name: name,
+            iconName: 'storefront',
+            hiddenFromOverview: true,
+            sortOrder: provider.books.length,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        targetBookId = book.id;
+      } else if (pick != '__keep__') {
+        targetBookId = pick;
+      }
+    }
+
     final res = await provider.importBackupJson(
       rawJson,
       merge: mode == 'merge',
+      targetBookId: targetBookId,
     );
+
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(res.message)),

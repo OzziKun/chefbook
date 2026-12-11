@@ -212,7 +212,29 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                       color: Colors.white, size: 20),
                 ),
                 onSelected: (value) async {
-                  if (value == 'duplicate') {
+                  if (value == 'shopping') {
+                    await _showAddToShoppingSheet(
+                      context,
+                      provider,
+                      recipe,
+                      s,
+                    );
+                  } else if (value == 'calendar') {
+                    await _showAddToCalendarDialog(
+                      context,
+                      provider,
+                      recipe,
+                      currentServings.round().clamp(1, 200),
+                      s,
+                    );
+                  } else if (value == 'translate') {
+                    await _translateCurrentRecipe(
+                      context,
+                      provider,
+                      recipe,
+                      s,
+                    );
+                  } else if (value == 'duplicate') {
                     final copy = await provider.duplicateRecipe(recipe);
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -232,6 +254,34 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                   }
                 },
                 itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'shopping',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.shopping_cart_outlined),
+                      title: Text(s.toShopping),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'calendar',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_month_outlined),
+                      title: Text(s.toCalendar),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'translate',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.translate_rounded),
+                      title: Text(s.translateRecipeMenu),
+                    ),
+                  ),
+                  const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'duplicate',
                     child: ListTile(
@@ -423,39 +473,6 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                           ),
                         ),
                       ],
-
-                      const SizedBox(height: 16),
-
-                      // 3 быстрые кнопки-капсулы: В покупки / В календарь / Поделиться
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: () => _showAddToShoppingSheet(
-                              context,
-                              provider,
-                              recipe,
-                              s,
-                            ),
-                            icon: const Icon(Icons.shopping_cart_outlined,
-                                size: 18),
-                            label: Text(s.toShopping),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _showAddToCalendarDialog(
-                              context,
-                              provider,
-                              recipe,
-                              currentServings.round().clamp(1, 200),
-                              s,
-                            ),
-                            icon: const Icon(Icons.calendar_month_outlined,
-                                size: 18),
-                            label: Text(s.toCalendar),
-                          ),
-                        ],
-                      ),
 
                       // Предложение перевести техкарту, если её язык отличается от языка приложения
                       if (UnitConverterService.needsTranslation(

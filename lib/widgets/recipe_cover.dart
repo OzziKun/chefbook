@@ -10,7 +10,7 @@ import '../theme/chef_theme.dart';
 
 /// Универсальная обложка рецепта: Base64-фото (с LRU-кэшем декодирования) -> URL-фото -> 1 из 6 градиентов
 class RecipeCover extends StatelessWidget {
-  static const int _maxCacheEntries = 60;
+  static const int _maxCacheEntries = 250;
   static final LinkedHashMap<String, Uint8List> _decodedBytesCache =
       LinkedHashMap<String, Uint8List>();
 
@@ -27,8 +27,12 @@ class RecipeCover extends StatelessWidget {
     this.cacheWidth,
   });
 
-  static Uint8List? _decodeCachedBase64(String recipeId, String base64Data) {
-    final key = '${recipeId}_${base64Data.length}_${base64Data.hashCode}';
+  static Uint8List? _decodeCachedBase64(
+    String recipeId,
+    int updatedAtMs,
+    String base64Data,
+  ) {
+    final key = '${recipeId}_${updatedAtMs}_${base64Data.length}';
     final existing = _decodedBytesCache.remove(key);
     if (existing != null) {
       // Refresh LRU order
@@ -61,7 +65,11 @@ class RecipeCover extends StatelessWidget {
 
   Widget _buildMedia() {
     if (recipe.photoBase64 != null && recipe.photoBase64!.isNotEmpty) {
-      final bytes = _decodeCachedBase64(recipe.id, recipe.photoBase64!);
+      final bytes = _decodeCachedBase64(
+        recipe.id,
+        recipe.updatedAt.millisecondsSinceEpoch,
+        recipe.photoBase64!,
+      );
       if (bytes != null) {
         return Image.memory(
           bytes,

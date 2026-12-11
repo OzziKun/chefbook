@@ -1048,14 +1048,16 @@ class AppStrings {
       );
   String get translateToAppLangBtn =>
       t('Перевести на русский', 'Translate to English');
+  String get translateRecipeMenu =>
+      t('Перевести техкарту', 'Translate recipe');
   String get translatingMsg => t('Переводим...', 'Translating...');
   String get translatedWithAiSnack => t(
-        'Рецепт полностью переведён с помощью ИИ',
-        'Recipe fully translated with AI',
+        'Рецепт полностью переведён (включая заметки и шаги)',
+        'Recipe fully translated (including notes & steps)',
       );
   String get translatedOfflineSnack => t(
-        'Ингредиенты и единицы переведены офлайн по словарю (подключите ИИ-ключ для перевода шагов)',
-        'Ingredients & units translated offline (connect an AI key to translate full steps)',
+        'Ингредиенты, единицы и заметки переведены офлайн (подключите интернет для полного перевода шагов)',
+        'Ingredients, units & notes translated offline (connect to the internet for full step translation)',
       );
 
   String get chefLabelCoverBtn =>
@@ -1066,4 +1068,58 @@ class AppStrings {
         'Идеально для соусов, глазурей и заготовок — 0 КБ в бэкапе',
         'Ideal for sauces, glazes, and preps — 0 KB backup size',
       );
+
+  // v1.4.0 — Книги / Кухни и главный экран
+  String get booksSectionTitle => t('Мои книги и кухни', 'My Books & Kitchens');
+  String get newBookTileLabel => t('Новая книга', 'New book');
+  String get createBookTitle => t('Новая книга / ресторан', 'New Book / Kitchen');
+  String get editBookTitle => t('Настройки книги', 'Book Settings');
+  String get bookNameLabel => t('Название (например, Ресторан Fuji)', 'Name (e.g. Fuji Restaurant)');
+  String get bookIconLabel => t('Иконка', 'Icon');
+  String get bookColorLabel => t('Цвет', 'Color');
+  String get hideBookFromOverviewTitle =>
+      t('Скрыть из общего просмотра', 'Hide from main overview');
+  String get hideBookFromOverviewSubtitle => t(
+        'Рецепты останутся в базе и в этой книге, но не будут засорять главный экран и общий поиск',
+        'Recipes stay safely in this book, without cluttering the Home screen or general search',
+      );
+  String get bookHiddenBadge => t('Скрыта', 'Hidden');
+  String bookHiddenSnack(String name) => t(
+        'Книга «$name» скрыта из общего просмотра',
+        '“$name” hidden from main overview',
+      );
+  String bookShownSnack(String name) => t(
+        'Книга «$name» снова видна в общем просмотре',
+        '“$name” is visible in main overview again',
+      );
+  String get deleteBookBtn => t('Удалить книгу', 'Delete book');
+  String deleteBookConfirm(String name, int count) => t(
+        'Удалить книгу «$name»? $count рецептов будут перенесены в «Дом» (ничего не пропадёт).',
+        'Delete “$name”? Its $count recipe(s) will be moved to “Home” (nothing is lost).',
+      );
+  String get recipeBookFieldLabel => t('Книга / ресторан', 'Book / Kitchen');
+  String searchInBookHint(String bookName) =>
+      t('Поиск в «$bookName»...', 'Search in “$bookName”...');
+  String get includeHiddenBooksChip =>
+      t('Искать в скрытых книгах', 'Include hidden books');
+  String get homeFeedFavorites => t('Избранное', 'Favorites');
+  String get homeFeedAllActive => t('Все активные', 'All active');
+  String get homeFeedRecent => t('Недавние', 'Recent');
+  String get homeFeedSettingTitle => t('Главный экран', 'Home screen feed');
+  String get homeFeedSettingSubtitle => t(
+        'Что показывать под плитками книг на главной вкладке',
+        'What to display below your book tiles on the Home tab',
+      );
+  String get emptyFavoritesHomeTitle =>
+      t('В избранном пока пусто', 'No favorite recipes yet');
+  String get emptyFavoritesHomeSubtitle => t(
+        'Нажмите ♥ на любимых блюдах для быстрого доступа, или откройте нужную книгу сверху.',
+        'Tap ♥ on your go-to dishes for instant access, or open any book tile above.',
+      );
+  String get showAllActiveBtn => t('Показать все активные', 'Show all active');
+  String get importIntoBookTitle => t('Куда загрузить рецепты?', 'Import into which book?');
+  String get importKeepBookOption =>
+      t('Оставить как в файле (авто-группы)', 'Keep book structure from file');
+  String get importCreateNewBookOption =>
+      t('Создать новую скрытую книгу...', 'Create a new hidden book...');
 }

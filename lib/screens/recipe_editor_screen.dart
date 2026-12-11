@@ -10,6 +10,7 @@ import '../l10n/app_strings.dart';
 import '../models/ingredient.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
+import '../models/recipe_book.dart';
 import '../models/recipe_step.dart';
 import '../providers/app_provider.dart';
 import '../services/ingredient_parser.dart';
@@ -57,6 +58,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
   String? _photoBase64;
   late Set<String> _categoryIds;
   late Set<String> _tagIds;
+  late String _bookId;
 
   final List<_EditableIngredient> _ingredients = [];
   final List<_EditableStep> _steps = [];
@@ -89,6 +91,9 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
       r?.categoryIds ?? (widget.startAsPrep ? ['cat_prep'] : ['cat_mains']),
     );
     _tagIds = Set<String>.from(r?.tagIds ?? const []);
+    _bookId = r?.effectiveBookId ??
+        context.read<AppProvider>().selectedBookId ??
+        RecipeBook.personalId;
 
     _useManualNutrition = r?.manualNutritionOverride != null;
     final mn = r?.manualNutritionOverride ?? NutritionInfo.zero;
@@ -398,6 +403,25 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                 ),
 
                 const SizedBox(height: 16),
+
+                if (provider.books.length > 1) ...[
+                  Text(s.recipeBookFieldLabel,
+                      style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final b in provider.books)
+                        ChoiceChip(
+                          label: Text(provider.bookDisplayName(b)),
+                          selected: _bookId == b.id,
+                          onSelected: (_) => setState(() => _bookId = b.id),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
 
                 Text(s.categoriesLabel,
                     style: Theme.of(context).textTheme.titleSmall),
@@ -1387,6 +1411,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
       description: _descCtrl.text.trim(),
       categoryIds: _categoryIds.toList(),
       tagIds: _tagIds.toList(),
+      bookId: _bookId,
       photoUrl: _photoUrl,
       photoBase64: _photoBase64,
       placeholderColorIndex: _colorIndex,

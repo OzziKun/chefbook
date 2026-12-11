@@ -58,7 +58,7 @@ class RecipeGridCard extends StatelessWidget {
                       child: RecipeCover(
                         recipe: recipe,
                         iconSize: 48,
-                        cacheWidth: 420,
+                        cacheWidth: 280,
                       ),
                     ),
                   ),
@@ -264,7 +264,7 @@ class RecipeListCard extends StatelessWidget {
                     child: RecipeCover(
                       recipe: recipe,
                       iconSize: 32,
-                      cacheWidth: 200,
+                      cacheWidth: 160,
                       borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
                     ),
                   ),

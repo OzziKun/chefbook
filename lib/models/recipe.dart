@@ -1,5 +1,6 @@
 import 'ingredient.dart';
 import 'nutrition_info.dart';
+import 'recipe_book.dart';
 import 'recipe_step.dart';
 
 /// Рецепт или заготовка (полуфабрикат / ПФ)
@@ -7,6 +8,7 @@ class Recipe {
   final String id;
   final String title;
   final String description;
+  final String? bookId;
   final List<String> categoryIds;
   final List<String> tagIds;
   final String? photoUrl;
@@ -32,6 +34,7 @@ class Recipe {
     required this.id,
     required this.title,
     this.description = '',
+    this.bookId,
     this.categoryIds = const [],
     this.tagIds = const [],
     this.photoUrl,
@@ -54,6 +57,11 @@ class Recipe {
     this.viewCount = 0,
   });
 
+  String get effectiveBookId =>
+      (bookId == null || bookId!.trim().isEmpty)
+          ? RecipeBook.personalId
+          : bookId!;
+
   int get totalTimeMinutes => prepTimeMinutes + cookTimeMinutes;
 
   bool get hasPhoto =>
@@ -64,6 +72,8 @@ class Recipe {
     String? id,
     String? title,
     String? description,
+    String? bookId,
+    bool clearBookId = false,
     List<String>? categoryIds,
     List<String>? tagIds,
     String? photoUrl,
@@ -94,6 +104,7 @@ class Recipe {
       id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
+      bookId: clearBookId ? null : (bookId ?? this.bookId),
       categoryIds: categoryIds ?? this.categoryIds,
       tagIds: tagIds ?? this.tagIds,
       photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
@@ -126,6 +137,7 @@ class Recipe {
         'id': id,
         'title': title,
         'description': description,
+        if (bookId != null && bookId!.isNotEmpty) 'bookId': bookId,
         'categoryIds': categoryIds,
         'tagIds': tagIds,
         if (photoUrl != null) 'photoUrl': photoUrl,
@@ -156,6 +168,7 @@ class Recipe {
       id: json['id']?.toString() ?? '',
       title: json['title']?.toString() ?? 'Без названия',
       description: json['description']?.toString() ?? '',
+      bookId: json['bookId']?.toString(),
       categoryIds: (json['categoryIds'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
