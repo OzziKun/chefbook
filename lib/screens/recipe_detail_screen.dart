@@ -218,14 +218,10 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(s.copyCreatedMsg(copy.title))),
                     );
-                  } else if (value == 'share') {
-                    await _showShareRecipeSheet(
-                      context,
-                      provider,
-                      recipe,
-                      nutrition,
-                      s,
-                    );
+                  } else if (value == 'share_card') {
+                    await _shareChefCard(context, provider, recipe, s);
+                  } else if (value == 'share_text') {
+                    await _shareRecipeText(recipe, nutrition, s);
                   } else if (value == 'delete') {
                     final confirmed =
                         await _confirmDelete(context, recipe.title, s);
@@ -246,12 +242,21 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                     ),
                   ),
                   PopupMenuItem(
-                    value: 'share',
+                    value: 'share_card',
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.share_rounded),
-                      title: Text(s.shareText),
+                      leading: const Icon(Icons.badge_outlined),
+                      title: Text(s.shareChefCardTitle),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'share_text',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.notes_rounded),
+                      title: Text(s.shareAsTextTitle),
                     ),
                   ),
                   const PopupMenuDivider(),
@@ -448,17 +453,6 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                             icon: const Icon(Icons.calendar_month_outlined,
                                 size: 18),
                             label: Text(s.toCalendar),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => _showShareRecipeSheet(
-                              context,
-                              provider,
-                              recipe,
-                              nutrition,
-                              s,
-                            ),
-                            icon: const Icon(Icons.share_outlined, size: 18),
-                            label: Text(s.share),
                           ),
                         ],
                       ),
@@ -1994,72 +1988,6 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
       );
     } finally {
       if (mounted) setState(() => _isTranslating = false);
-    }
-  }
-
-  Future<void> _showShareRecipeSheet(
-    BuildContext context,
-    AppProvider provider,
-    Recipe recipe,
-    NutritionCalculationResult nutrition,
-    AppStrings s,
-  ) async {
-    final cs = Theme.of(context).colorScheme;
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 10),
-                child: Text(
-                  s.shareSheetTitle,
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-              ),
-              Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: cs.primaryContainer,
-                    child: Icon(
-                      Icons.badge_outlined,
-                      color: cs.onPrimaryContainer,
-                    ),
-                  ),
-                  title: Text(s.shareChefCardTitle),
-                  subtitle: Text(s.shareChefCardSubtitle),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.pop(ctx, 'chefcard'),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: cs.surfaceContainerHigh,
-                    child: Icon(Icons.notes_rounded, color: cs.onSurfaceVariant),
-                  ),
-                  title: Text(s.shareAsTextTitle),
-                  subtitle: Text(s.shareAsTextSubtitle),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.pop(ctx, 'text'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!context.mounted || choice == null) return;
-    if (choice == 'chefcard') {
-      await _shareChefCard(context, provider, recipe, s);
-    } else if (choice == 'text') {
-      await _shareRecipeText(recipe, nutrition, s);
     }
   }
 
