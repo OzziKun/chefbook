@@ -3,13 +3,18 @@
 > Compact source of truth for starting a fresh chat with minimal token usage. Keep under 120 lines. Never store secrets here.
 
 ## Current Release
-- **Version:** `v1.4.0` (build `9`), branch `main` at `f07b784` (PR #1 merged)
-- **Android APK (signed arm64):** `ChefBook-v1.4.0-arm64.apk` (`23.0 MB` / `22 982 699` bytes)
-  - Drive File ID: `1aEb1ZttxsdKrpCTIZUunjdR1h4Lf6807`
+- **Version:** `v1.4.1` (build `10`), branch `main`
+- **Android APK (signed arm64):** `ChefBook-v1.4.1-arm64.apk` (`23.0 MB` / `22 982 923` bytes)
+  - Drive File ID: `1jpiCYFJo6P4FwvVuY8sH3dqVhtKA07vZ`
   - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
-- **Web PWA & `/start/`:** Deployed via `deploy-web.yml` (run `48879985214`, success) -> `https://ozzikun.github.io/chefbook/start/`
-- **iOS `.ipa`:** Built via `ios-build.yml` (run `48880014117`, success)
-- **Tests:** `flutter analyze` (0 issues), `flutter test` (90/90 passing), Fuji 148-recipe benchmark (~3–152 ms)
+- **Web PWA & `/start/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form)
+- **Tests:** `flutter analyze` (0 issues), `flutter test` (90/90 passing)
+- **Shipped in `v1.4.1`:**
+  - Chef Label cover picker fixed (`isScrollControlled` + 12 icon-only tiles in 2 compact rows + Apply button).
+  - Mobile `.chefcard` / `.chefbook` share preserves exact filename & extension (temp file + `fileNameOverrides` + `application/octet-stream`).
+  - Web & iPhone PWA Google Drive sync: built-in Web Client ID + direct OAuth 2.0 Redirect flow + `oauth2/v3/userinfo` (no popups, no People API).
+  - English-first defaults (`AppSettings`, `web/index.html`, `web/manifest.json`, `/start/` OG meta) with OS auto-detection (`ru` -> RU, `tr` -> TR on `/start/`, others -> EN).
+  - Side Drawer `Report a bug / Idea` item opening `/start/?v=v1.4.1&p=<platform>#feedback`.
 
 ## Stable IDs & Constants
 - **GitHub:** `OzziKun/chefbook` (push via feature branch + PR; direct push to `main` is blocked by proxy)
@@ -19,23 +24,12 @@
 - **Private Drive Data Folder (Fuji packs, etc.):** `14_rpj8pxK5KxdQskmqMGEvPCGfNVnx7Y`
   - `ChefBook_FUJI_RU.chefbook`: `1LBiHwUKzHRkA2StsAIXGNJqVYQ8guJvb`
   - `ChefBook_FUJI_EN.chefbook`: `13t_nBS2-vlZU18JLn04I-g1VVpNCoRuj`
-- **Public Google OAuth Web Client ID (for Web/iPhone sync in v1.4.1):**
+- **Public Google OAuth Web Client ID (embedded in `GoogleDriveSyncService.defaultWebClientId`):**
   `185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com`
-  *(Requires Google Cloud Console: JS origin `https://ozzikun.github.io`, redirect URI `https://ozzikun.github.io/chefbook/`)*
+  *(Google Cloud Console: JS origin `https://ozzikun.github.io`, redirect URI `https://ozzikun.github.io/chefbook/`)*
 
-## Pending Patch Queue (`v1.4.1`, build `10` — NOT started, awaiting user approval)
-1. **Chef Label Cover Picker (`recipe_editor_screen.dart` + `recipe_cover.dart`):**
-   - Fix bottom sheet cut-off (`isScrollControlled: true` + `SingleChildScrollView`) so **Apply / Применить** button is always visible.
-   - Remove text labels from small style icons; expand icon variety to ~12 icons arranged in 2 compact rows.
-2. **Mobile `.chefcard` / `.chefbook` Share Filename (`file_export_helper_stub.dart`):**
-   - Write real temp file with exact recipe name + pass `fileNameOverrides` and `mimeType: 'application/octet-stream'` so Android/WhatsApp/Telegram stop renaming it to `<uuid>.json`.
-3. **Web & iPhone PWA Google Drive Sync (`google_drive_sync_service.dart`):**
-   - Embed the public Web Client ID above as default (no manual Settings paste).
-   - Switch Web/PWA auth to direct OAuth 2.0 Redirect flow + `oauth2/v3/userinfo` (avoids iOS Safari/PWA popup blocking and `Google People API` 403).
-4. **English-First Defaults (`app_settings.dart`, `web/index.html`, `web/start/index.html`, `manifest.json`):**
-   - Supported OS languages (`ru`, and future languages) auto-selected; all other languages + link previews / fallback default to **English (`en`)** with 1-tap switcher.
-5. **In-App Bug Report / Feedback Link (`chef_drawer.dart`):**
-   - Add a clean `🐞 Report a bug / Idea` item in the side Drawer opening `https://ozzikun.github.io/chefbook/start/#feedback?v=<version>&p=<platform>` (the `/start/#feedback` form is already live).
+## Next Patch Queue
+- *(Empty — collect feedback from testers and `Feedback` sheet tab before starting next release.)*
 
 ## Long-Term Roadmap (Future Versions & ChefBook Pro)
 - **Desktop / Web "Chef Expert" Mode:** Left resizable tree (`Books` -> `Dishes` & `Preps`), right dense TTK table (`Gross / Loss % / Net`) + bottom tabs (`Steps`, `Photo/Notes`, `TTK Print`), toggleable with card view on wide screens.

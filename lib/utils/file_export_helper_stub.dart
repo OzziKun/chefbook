@@ -1,8 +1,17 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
+
+String _mimeTypeForFilename(String filename) {
+  final lower = filename.toLowerCase();
+  if (lower.endsWith('.chefcard') || lower.endsWith('.chefbook')) {
+    return 'application/octet-stream';
+  }
+  return 'application/json';
+}
 
 Future<bool> saveBackupToDeviceOrShareImpl({
   required String filename,
@@ -16,7 +25,7 @@ Future<bool> saveBackupToDeviceOrShareImpl({
       dialogTitle: dialogTitle,
       fileName: filename,
       bytes: bytes,
-      mimeType: 'application/json',
+      mimeType: _mimeTypeForFilename(filename),
     );
     return savedUri != null;
   } catch (_) {
@@ -36,16 +45,26 @@ Future<void> exportJsonFileImpl({
   required String shareText,
 }) async {
   final bytes = Uint8List.fromList(utf8.encode(jsonContent));
-  final xFile = XFile.fromData(
-    bytes,
-    name: filename,
-    mimeType: 'application/json',
+  final mime = _mimeTypeForFilename(filename);
+
+  // On Android/iOS, XFile.fromData ignores `name` and share_plus falls back to a random UUID .json file.
+  // Writing a real temporary file preserves the exact `.chefcard` / `.chefbook` name and extension.
+  final safeName = filename.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
+  final tempDir = await Directory.systemTemp.createTemp('chefbook_share_');
+  final tempFile = File('${tempDir.path}/$safeName');
+  await tempFile.writeAsBytes(bytes, flush: true);
+
+  final xFile = XFile(
+    tempFile.path,
+    name: safeName,
+    mimeType: mime,
   );
   await SharePlus.instance.share(
     ShareParams(
       files: [xFile],
-      text: '$shareText ($filename)',
-      subject: 'ChefBook Backup',
+      fileNameOverrides: [safeName],
+      text: '$shareText ($safeName)',
+      subject: safeName.endsWith('.chefcard') ? 'ChefBook Tech Card' : 'ChefBook Backup',
     ),
   );
 }

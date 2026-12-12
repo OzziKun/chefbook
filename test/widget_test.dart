@@ -21,7 +21,7 @@ void main() {
       timerService: provider.timerService,
       storage: provider.storage,
     );
-    await provider.initialize();
+    await provider.initialize(systemLanguageCode: 'ru');
     await provider.completeOnboarding();
     await timerProvider.initialize();
     addTearDown(() {

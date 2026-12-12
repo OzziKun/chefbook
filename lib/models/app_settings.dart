@@ -136,7 +136,7 @@ class AppSettings {
 
   const AppSettings({
     this.themeMode = AppThemeMode.dark,
-    this.localeCode = 'ru',
+    this.localeCode = 'en',
     this.aiProvider = AiProvider.gemini,
     this.aiApiKey = '',
     this.aiModel = 'gemini-3.5-flash-lite',
@@ -174,15 +174,15 @@ class AppSettings {
   bool get isHomeMode => cookingMode == cookingModeHome;
 
   static String normalizeLocaleCode(String? raw) {
-    final code = (raw ?? 'ru').trim().toLowerCase();
-    return code == 'en' ? 'en' : 'ru';
+    final code = (raw ?? 'en').trim().toLowerCase();
+    return code == 'ru' ? 'ru' : 'en';
   }
 
   /// Определить стартовый язык по коду языка ОС:
-  /// RU для русского, украинского, белорусского, казахского; EN для остальных.
+  /// RU для русского, украинского, белорусского, казахского; EN по умолчанию для всех остальных.
   static String detectLocaleForLanguageCode(String? languageCode) {
     final code = (languageCode ?? '').trim().toLowerCase();
-    if (code.isEmpty) return 'ru';
+    if (code.isEmpty) return 'en';
     const ruFamily = {'ru', 'uk', 'be', 'kk'};
     return ruFamily.contains(code) ? 'ru' : 'en';
   }
