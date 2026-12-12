@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=1.4.0">
+  <link rel="stylesheet" href="./styles.css?v=1.4.0-1">
 </head>
 <body>
   <div class="page-shell">
@@ -278,6 +278,61 @@
         </form>
       </section>
 
+      <section class="beta-access-card feedback-card" id="feedback" aria-labelledby="feedback-heading">
+        <div class="beta-access-head">
+          <div class="beta-access-icon" aria-hidden="true">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+          </div>
+          <div>
+            <h3 id="feedback-heading" data-i18n="feedbackTitle">Нашли ошибку или есть идея?</h3>
+            <p class="beta-access-sub" data-i18n="feedbackSub">Напишите прямо сюда — сообщение сразу попадёт к автору ChefBook</p>
+          </div>
+        </div>
+
+        <form class="beta-form" id="feedback-form" novalidate>
+          <div class="feedback-type-group" role="group" aria-label="Feedback type">
+            <button type="button" class="feedback-type-btn active" id="fb-type-bug" data-fb-type="bug" data-i18n="feedbackTypeBug">🐞 Ошибка</button>
+            <button type="button" class="feedback-type-btn" id="fb-type-idea" data-fb-type="idea" data-i18n="feedbackTypeIdea">💡 Идея / улучшение</button>
+          </div>
+
+          <div class="field">
+            <label for="feedback-message" data-i18n="feedbackMessageLabel">Опишите ошибку или предложение</label>
+            <textarea
+              id="feedback-message"
+              name="message"
+              rows="3"
+              maxlength="1500"
+              required
+              placeholder="Например: на каком экране возникла проблема, что нажали, или какую функцию хотелось бы добавить..."
+              data-i18n-placeholder="feedbackMessagePlaceholder"
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <label for="feedback-contact" data-i18n="feedbackContactLabel">Контакт для ответа (необязательно)</label>
+            <input
+              type="text"
+              id="feedback-contact"
+              name="contact"
+              maxlength="80"
+              placeholder="Имя, Telegram или email"
+              data-i18n-placeholder="feedbackContactPlaceholder"
+            >
+          </div>
+
+          <div class="beta-form-actions">
+            <button type="submit" class="btn btn-primary" id="feedback-submit-btn">
+              <span data-i18n="feedbackSubmitBtn">Отправить отзыв</span>
+            </button>
+            <span class="beta-form-hint" data-i18n="feedbackHint">Платформа и версия приложения прикрепятся автоматически.</span>
+          </div>
+
+          <div class="form-status" id="feedback-form-status" role="status" aria-live="polite"></div>
+        </form>
+      </section>
+
       <section class="test-guide" aria-labelledby="test-guide-heading">
         <h3 id="test-guide-heading" data-i18n="testTitle">Что особенно интересно проверить в тесте</h3>
         <ul class="check-list">
@@ -312,6 +367,6 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=1.4.0"></script>
+  <script src="./app.js?v=1.4.0-1"></script>
 </body>
 </html>
