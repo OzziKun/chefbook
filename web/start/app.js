@@ -55,6 +55,20 @@
       copyPageLink: 'Скопировать ссылку',
       driveFolder: 'Папка с файлами',
       copiedToast: 'Ссылка скопирована — можно вставить в Safari или отправить другу',
+      feedbackTitle: 'Нашли ошибку или есть идея?',
+      feedbackSub: 'Напишите прямо сюда — сообщение сразу попадёт к автору ChefBook',
+      feedbackTypeBug: '🐞 Ошибка',
+      feedbackTypeIdea: '💡 Идея / улучшение',
+      feedbackMessageLabel: 'Опишите ошибку или предложение',
+      feedbackMessagePlaceholder: 'Например: на каком экране возникла проблема, что нажали, или какую функцию хотелось бы добавить...',
+      feedbackContactLabel: 'Контакт для ответа (необязательно)',
+      feedbackContactPlaceholder: 'Имя, Telegram или email',
+      feedbackSubmitBtn: 'Отправить отзыв',
+      feedbackSubmittingBtn: 'Отправляем...',
+      feedbackHint: 'Платформа и версия приложения прикрепятся автоматически.',
+      feedbackEmpty: 'Пожалуйста, напишите хотя бы пару слов об ошибке или идее.',
+      feedbackSuccess: 'Спасибо! Сообщение отправлено — обязательно посмотрим и учтём в следующем обновлении.',
+      feedbackError: 'Не удалось отправить сообщение. Попробуйте чуть позже.',
     },
     en: {
       pageTitle: 'ChefBook — Download & Launch Beta',
@@ -109,6 +123,20 @@
       copyPageLink: 'Copy link',
       driveFolder: 'Release folder',
       copiedToast: 'Link copied — paste into Safari or share with a friend',
+      feedbackTitle: 'Found a bug or have an idea?',
+      feedbackSub: 'Send it right here — it goes straight to the ChefBook developer',
+      feedbackTypeBug: '🐞 Bug',
+      feedbackTypeIdea: '💡 Idea / Feature',
+      feedbackMessageLabel: 'Describe the issue or suggestion',
+      feedbackMessagePlaceholder: 'For example: which screen had the issue, what you tapped, or what feature you would love to see...',
+      feedbackContactLabel: 'Contact for reply (optional)',
+      feedbackContactPlaceholder: 'Name, Telegram, or email',
+      feedbackSubmitBtn: 'Send feedback',
+      feedbackSubmittingBtn: 'Sending...',
+      feedbackHint: 'Platform and app version are attached automatically.',
+      feedbackEmpty: 'Please write at least a few words about the bug or idea.',
+      feedbackSuccess: 'Thank you! Your message has been sent — we will review it for the next update.',
+      feedbackError: 'Could not send your message right now. Please try again later.',
     },
   };
 
@@ -274,6 +302,72 @@
     }
   }
 
+  let feedbackCategory = 'bug';
+
+  function showFeedbackStatus(type, message) {
+    const box = document.getElementById('feedback-form-status');
+    if (!box) return;
+    box.className = `form-status visible ${type}`;
+    box.textContent = message;
+  }
+
+  async function handleFeedbackFormSubmit(event) {
+    event.preventDefault();
+    const dict = STRINGS[currentLang];
+    const msgInput = document.getElementById('feedback-message');
+    const contactInput = document.getElementById('feedback-contact');
+    const submitBtn = document.getElementById('feedback-submit-btn');
+    const submitLabel = submitBtn?.querySelector('span');
+
+    const message = (msgInput?.value || '').trim();
+    const contact = (contactInput?.value || '').trim();
+
+    if (message.length < 3) {
+      showFeedbackStatus('error', dict.feedbackEmpty);
+      msgInput?.focus();
+      return;
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    if (submitLabel) submitLabel.textContent = dict.feedbackSubmittingBtn;
+
+    const params = new URLSearchParams(window.location.search);
+    const appVersion =
+      params.get('v') ||
+      document.getElementById('app-version')?.textContent?.trim() ||
+      'v1.4.0';
+    const platform = params.get('p') || detectedPlatform;
+
+    try {
+      const resp = await fetch(TESTER_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          type: 'feedback',
+          category: feedbackCategory,
+          message,
+          contact,
+          platform,
+          version: appVersion,
+          lang: currentLang,
+        }),
+      });
+
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data && data.ok) {
+        showFeedbackStatus('success', dict.feedbackSuccess);
+        if (msgInput) msgInput.value = '';
+      } else {
+        showFeedbackStatus('error', dict.feedbackError);
+      }
+    } catch (_) {
+      showFeedbackStatus('error', dict.feedbackError);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+      if (submitLabel) submitLabel.textContent = STRINGS[currentLang].feedbackSubmitBtn;
+    }
+  }
+
   async function copyCurrentLink() {
     const url = window.location.href;
     try {
@@ -308,5 +402,19 @@
     document.getElementById('btn-copy-page')?.addEventListener('click', copyCurrentLink);
     document.getElementById('inapp-copy-btn')?.addEventListener('click', copyCurrentLink);
     document.getElementById('beta-email-form')?.addEventListener('submit', handleBetaFormSubmit);
+    document.getElementById('feedback-form')?.addEventListener('submit', handleFeedbackFormSubmit);
+
+    document.querySelectorAll('.feedback-type-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        feedbackCategory = btn.getAttribute('data-fb-type') === 'idea' ? 'idea' : 'bug';
+        document.querySelectorAll('.feedback-type-btn').forEach((other) => {
+          other.classList.toggle('active', other === btn);
+        });
+      });
+    });
+
+    if (window.location.hash === '#feedback') {
+      document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth' });
+    }
   });
 })();

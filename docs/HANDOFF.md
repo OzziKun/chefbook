@@ -33,6 +33,8 @@
    - Switch Web/PWA auth to direct OAuth 2.0 Redirect flow + `oauth2/v3/userinfo` (avoids iOS Safari/PWA popup blocking and `Google People API` 403).
 4. **English-First Defaults (`app_settings.dart`, `web/index.html`, `web/start/index.html`, `manifest.json`):**
    - Supported OS languages (`ru`, and future languages) auto-selected; all other languages + link previews / fallback default to **English (`en`)** with 1-tap switcher.
+5. **In-App Bug Report / Feedback Link (`chef_drawer.dart`):**
+   - Add a clean `🐞 Report a bug / Idea` item in the side Drawer opening `https://ozzikun.github.io/chefbook/start/#feedback?v=<version>&p=<platform>` (the `/start/#feedback` form is already live).
 
 ## Long-Term Roadmap (Future Versions & ChefBook Pro)
 - **Desktop / Web "Chef Expert" Mode:** Left resizable tree (`Books` -> `Dishes` & `Preps`), right dense TTK table (`Gross / Loss % / Net`) + bottom tabs (`Steps`, `Photo/Notes`, `TTK Print`), toggleable with card view on wide screens.
