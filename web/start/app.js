@@ -138,6 +138,74 @@
       feedbackSuccess: 'Thank you! Your message has been sent — we will review it for the next update.',
       feedbackError: 'Could not send your message right now. Please try again later.',
     },
+    tr: {
+      pageTitle: 'ChefBook — İndir ve Beta Sürümünü Başlat',
+      eyebrow: 'Beta Testi',
+      headline: 'ChefBook’u nasıl başlatacağınızı seçin',
+      lead: 'Reçeteler, teknik kartlar, ön hazırlıklar, porsiyon ölçekleme, besin değeri hesaplama ve Google Drive senkronizasyonu için şef defteri. Cihazınıza uygun seçeneği belirleyin.',
+      inappNotice: 'Bu sayfayı bir mesajlaşma uygulamasının içinde açtınız. iPhone’a eklemek veya APK indirmek için bağlantıyı Safari veya Chrome’da açın.',
+      copyLink: 'Bağlantıyı kopyala',
+      recommended: 'Cihazınız için önerilen',
+      androidMeta: 'Android APK · v1.4.0 · 23.0 MB',
+      androidDesc: 'Android telefon ve tabletler için tam yerel uygulama: hızlı çevrimdışı kullanım, Google Drive otomatik senkronizasyonu ve uygulama içi güncelleme kontrolü.',
+      androidBtn: 'APK İndir',
+      androidDriveBtn: 'Google Drive’da Aç',
+      androidStepsTitle: 'APK 1 dakikada nasıl kurulur?',
+      androidStep1: '<strong>“APK İndir”</strong> düğmesine dokunun (tarayıcı uyarırsa “Yine de indir” seçeneğini onaylayın).',
+      androidStep2: 'İndirilen <strong>ChefBook-v1.4.0-arm64.apk</strong> dosyasını bildirimlerden veya İndirilenler klasöründen açın.',
+      androidStep3: 'Android isterse <strong>“Bu kaynaktan yüklemeye izin ver”</strong> seçeneğini açın ve Yükle’ye dokunun.',
+      androidExtra: 'Kurulumdan sonra yeni sürümler tarifleriniz silinmeden doğrudan üzerine kurulabilir (<strong>Bulut ve Yedekleme → Güncellemeleri kontrol et</strong>).',
+      iosMeta: 'Web Uygulaması (PWA) · App Store gerekmez',
+      iosDesc: 'App Store beklemeden Safari’de anında açılır. Ana Ekrana eklediğinizde normal bir uygulama gibi tam ekran ve ikonla çalışır.',
+      iosBtn: 'ChefBook’u Aç',
+      iosStepsTitle: 'Safari’de Ana Ekrana nasıl eklenir?',
+      iosStep1: 'ChefBook’u <strong>Safari</strong>’de açın (Telegram/WhatsApp içinde açıldıysa Paylaş → <strong>Safari’de Aç</strong>’a dokunun).',
+      iosStep2: 'Safari’nin alt kısmındaki <strong>Paylaş</strong> düğmesine (yukarı oklu kare) dokunun.',
+      iosStep3: '<strong>“Ana Ekrana Ekle”</strong> → <strong>“Ekle”</strong> seçeneğine dokunun. Hazır!',
+      iosExtra: 'AltStore / SideStore kullanan ileri düzey test kullanıcıları için <strong>.ipa</strong> derlemesi <a href="https://github.com/OzziKun/chefbook/actions/workflows/ios-build.yml" target="_blank" rel="noopener noreferrer">GitHub Actions</a> üzerinden indirilebilir.',
+      webTitle: 'Bilgisayar veya herhangi bir tarayıcı',
+      webMeta: 'Windows · macOS · Linux · Kurulum gerektirmez',
+      webDesc: 'Arayüzü incelemek, porsiyon hesaplamayı denemek ve internette tarif aramak için Chrome, Safari veya Edge’de doğrudan açın.',
+      webBtn: 'Web Sürümünü Başlat',
+      testTitle: 'Testte özellikle neleri kontrol edebilirsiniz?',
+      testItem1: 'Açılış hızı, kaydırma akıcılığı ve tarif listesinin okunabilirliği',
+      testItem2: 'İnternette tarif arama, önizleme ekranı ve bağlantıdan içe aktarma',
+      testItem3: 'Teknik kartlar: porsiyon ölçekleme, ön hazırlıklar (PF), besin değerleri ve adım zamanlayıcıları',
+      testItem4: 'Yedek dışa/içe aktarma ve Google Drive otomatik senkronizasyonu (Android’de)',
+      betaTitle: 'Google Drive Senkronizasyon Erişimi (Android Beta)',
+      betaSub: 'İsteğe bağlı — uygulama ve çevrimdışı tarifler bunsuz da hemen çalışır',
+      betaDesc: 'ChefBook kapalı beta sürecindeyken Google yalnızca onaylı test hesaplarının Google Drive ile giriş ve otomatik senkronizasyon yapmasına izin verir. Bulut erişimi için Gmail adresinizi aşağıya bırakın.',
+      betaTiming: '<strong>Not:</strong> Google test kullanıcılarını otomatik eklemeye izin vermediği için e-postaları Google Console’a manuel ekliyoruz; aktivasyon genellikle gün içinde tamamlanır.',
+      betaEmailLabel: 'Google / Gmail adresiniz',
+      betaEmailPlaceholder: 'name@gmail.com',
+      betaNameLabel: 'Adınız (isteğe bağlı)',
+      betaNamePlaceholder: 'Size nasıl hitap edelim?',
+      betaSubmitBtn: 'Bulut erişimi iste',
+      betaSubmittingBtn: 'Gönderiliyor...',
+      betaPrivacyHint: 'Yalnızca Google test listesi için kullanılır, spam gönderilmez.',
+      betaInvalidEmail: 'Lütfen geçerli bir e-posta adresi girin (örneğin name@gmail.com).',
+      betaSuccess: 'Tamam! E-postanız kaydedildi. Google Console’a manuel olarak eklediğimizde (genellikle gün içinde) Google Drive girişi otomatik olarak çalışacaktır.',
+      betaDuplicate: 'Bu e-posta zaten listemizde — tekrar göndermenize gerek yok. Kısa sürede aktif edeceğiz.',
+      betaError: 'İstek şu anda gönderilemedi. Lütfen biraz sonra tekrar deneyin veya Gmail adresinizi doğrudan geliştiriciye iletin.',
+      footerNote: 'ChefBook · Beta Sürümü',
+      copyPageLink: 'Bağlantıyı kopyala',
+      driveFolder: 'Dosya klasörü',
+      copiedToast: 'Bağlantı kopyalandı — Safari’ye yapıştırabilir veya arkadaşınıza gönderebilirsiniz',
+      feedbackTitle: 'Hata mı buldunuz veya bir fikriniz mi var?',
+      feedbackSub: 'Buradan yazın — mesajınız doğrudan ChefBook geliştiricisine ulaşır',
+      feedbackTypeBug: '🐞 Hata',
+      feedbackTypeIdea: '💡 Fikir / Öneri',
+      feedbackMessageLabel: 'Hatayı veya önerinizi açıklayın',
+      feedbackMessagePlaceholder: 'Örneğin: hangi ekranda sorun oldu, neye dokundunuz veya hangi özelliğin eklenmesini istersiniz...',
+      feedbackContactLabel: 'Yanıt için iletişim (isteğe bağlı)',
+      feedbackContactPlaceholder: 'Ad, Telegram veya e-posta',
+      feedbackSubmitBtn: 'Geri bildirim gönder',
+      feedbackSubmittingBtn: 'Gönderiliyor...',
+      feedbackHint: 'Platform ve uygulama sürümü otomatik olarak eklenir.',
+      feedbackEmpty: 'Lütfen hata veya fikriniz hakkında en az birkaç kelime yazın.',
+      feedbackSuccess: 'Teşekkürler! Mesajınız iletildi — bir sonraki güncellemede mutlaka değerlendireceğiz.',
+      feedbackError: 'Mesaj şu anda gönderilemedi. Lütfen daha sonra tekrar deneyin.',
+    },
   };
 
   const TESTER_ENDPOINT =
@@ -196,10 +264,10 @@
     }
   }
 
-  let currentLang = 'ru';
+  let currentLang = 'en';
 
   function setLanguage(lang) {
-    currentLang = lang === 'en' ? 'en' : 'ru';
+    currentLang = Object.prototype.hasOwnProperty.call(STRINGS, lang) ? lang : 'en';
     const dict = STRINGS[currentLang];
     document.documentElement.lang = currentLang;
     document.title = dict.pageTitle;
@@ -223,7 +291,8 @@
       btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
     });
 
-    const appHref = `../?lang=${currentLang}`;
+    const appLang = currentLang === 'ru' ? 'ru' : 'en';
+    const appHref = `../?lang=${appLang}`;
     document.getElementById('btn-ios-open')?.setAttribute('href', appHref);
     document.getElementById('btn-web-open')?.setAttribute('href', appHref);
     document.querySelector('.brand-chip')?.setAttribute('href', appHref);
@@ -391,14 +460,18 @@
     try {
       saved = localStorage.getItem('chefbook_start_lang');
     } catch (_) {}
-    const browserLang = (navigator.language || 'ru').toLowerCase().split('-')[0];
+    const browserLang = (navigator.language || 'en').toLowerCase().split('-')[0];
     const ruFamily = ['ru', 'uk', 'be', 'kk'];
-    const autoLang = ruFamily.includes(browserLang) ? 'ru' : 'en';
-    const initialLang = saved === 'en' || saved === 'ru' ? saved : autoLang;
+    const autoLang =
+      browserLang === 'tr' ? 'tr' : ruFamily.includes(browserLang) ? 'ru' : 'en';
+    const initialLang = Object.prototype.hasOwnProperty.call(STRINGS, saved)
+      ? saved
+      : autoLang;
     setLanguage(initialLang);
 
     document.getElementById('lang-ru')?.addEventListener('click', () => setLanguage('ru'));
     document.getElementById('lang-en')?.addEventListener('click', () => setLanguage('en'));
+    document.getElementById('lang-tr')?.addEventListener('click', () => setLanguage('tr'));
     document.getElementById('btn-copy-page')?.addEventListener('click', copyCurrentLink);
     document.getElementById('inapp-copy-btn')?.addEventListener('click', copyCurrentLink);
     document.getElementById('beta-email-form')?.addEventListener('submit', handleBetaFormSubmit);
