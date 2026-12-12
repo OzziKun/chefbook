@@ -365,7 +365,7 @@ void main() {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
       provider = AppProvider();
-      await provider.initialize();
+      await provider.initialize(systemLanguageCode: 'ru');
     });
 
     tearDown(() {

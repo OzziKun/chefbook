@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../l10n/app_strings.dart';
 import '../providers/app_provider.dart';
@@ -286,6 +288,26 @@ class ChefDrawer extends StatelessWidget {
                     onTap: () {
                       Navigator.pop(context);
                       onOpenSettings();
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.bug_report_outlined),
+                    title: Text(s.reportBugOrIdeaTitle),
+                    subtitle: Text(s.reportBugOrIdeaSubtitle),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      final platform = kIsWeb
+                          ? 'web'
+                          : (defaultTargetPlatform == TargetPlatform.iOS
+                              ? 'ios'
+                              : 'android');
+                      final uri = Uri.parse(
+                        'https://ozzikun.github.io/chefbook/start/?v=v${UpdateService.currentVersion}&p=$platform#feedback',
+                      );
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
                     },
                   ),
                 ],

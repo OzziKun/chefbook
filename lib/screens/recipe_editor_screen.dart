@@ -1024,6 +1024,12 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
       ('pan', Icons.local_fire_department_rounded),
       ('dessert', Icons.cake_rounded),
       ('plate', Icons.dinner_dining_rounded),
+      ('ramen', Icons.ramen_dining_rounded),
+      ('fish', Icons.set_meal_rounded),
+      ('bakery', Icons.bakery_dining_rounded),
+      ('herb', Icons.eco_rounded),
+      ('drink', Icons.local_cafe_rounded),
+      ('icecream', Icons.icecream_rounded),
     ];
     const palette = [
       'D9542A', // Terracotta / Miso / Tomato
@@ -1045,6 +1051,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
 
     final result = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
@@ -1061,7 +1068,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
             updatedAt: DateTime.now(),
           );
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1079,8 +1086,8 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                   const SizedBox(height: 12),
                   Center(
                     child: SizedBox(
-                      width: 150,
-                      height: 150,
+                      width: 120,
+                      height: 120,
                       child: RecipeCover(
                         recipe: preview,
                         borderRadius:
@@ -1089,23 +1096,50 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  GridView.count(
+                    crossAxisCount: 6,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 1.15,
                     children: [
                       for (final st in styles)
-                        ChoiceChip(
-                          avatar: Icon(st.$2, size: 17),
-                          label: Text(st.$1),
-                          selected: selectedStyle == st.$1,
-                          onSelected: (_) =>
+                        InkWell(
+                          borderRadius:
+                              BorderRadius.circular(ChefTokens.radiusSm),
+                          onTap: () =>
                               setSheetState(() => selectedStyle = st.$1),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            decoration: BoxDecoration(
+                              color: selectedStyle == st.$1
+                                  ? cs.primaryContainer
+                                  : cs.surfaceContainerHigh,
+                              borderRadius:
+                                  BorderRadius.circular(ChefTokens.radiusSm),
+                              border: Border.all(
+                                color: selectedStyle == st.$1
+                                    ? cs.primary
+                                    : cs.outlineVariant,
+                                width: selectedStyle == st.$1 ? 1.8 : 1,
+                              ),
+                            ),
+                            child: Icon(
+                              st.$2,
+                              size: 22,
+                              color: selectedStyle == st.$1
+                                  ? cs.onPrimaryContainer
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Wrap(
                     spacing: 10,
+                    runSpacing: 8,
                     children: [
                       for (final hex in palette)
                         GestureDetector(
@@ -1137,7 +1171,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                     height: 46,
                     child: FilledButton(
                       onPressed: () => Navigator.pop(ctx, spec),
-                      child: Text(s.save),
+                      child: Text(s.applyBtn),
                     ),
                   ),
                 ],

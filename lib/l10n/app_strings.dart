@@ -1122,4 +1122,11 @@ class AppStrings {
       t('Оставить как в файле (авто-группы)', 'Keep book structure from file');
   String get importCreateNewBookOption =>
       t('Создать новую скрытую книгу...', 'Create a new hidden book...');
+  String get applyBtn => t('Применить', 'Apply');
+  String get reportBugOrIdeaTitle =>
+      t('Сообщить об ошибке / Идея', 'Report a bug / Idea');
+  String get reportBugOrIdeaSubtitle => t(
+        'Написать автору ChefBook напрямую',
+        'Send feedback directly to the developer',
+      );
 }

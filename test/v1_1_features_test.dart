@@ -173,7 +173,7 @@ void main() {
 
       SharedPreferences.setMockInitialValues({});
       final app = AppProvider();
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await app.setLocaleCode(localeCode);
       addTearDown(app.dispose);
 
@@ -259,7 +259,7 @@ void main() {
           timerService: app.timerService,
           storage: app.storage,
         );
-        await app.initialize();
+        await app.initialize(systemLanguageCode: 'ru');
         await timers.initialize();
 
         var appNotifications = 0;
@@ -290,7 +290,7 @@ void main() {
       () async {
         SharedPreferences.setMockInitialValues({});
         final app = AppProvider();
-        await app.initialize();
+        await app.initialize(systemLanguageCode: 'ru');
 
         final eggplant = app.getRecipeById('recipe_miso_eggplant')!;
         final n1 = app.getRecipeNutrition(eggplant);
@@ -357,7 +357,7 @@ void main() {
       () async {
         SharedPreferences.setMockInitialValues({});
         final app = AppProvider();
-        await app.initialize();
+        await app.initialize(systemLanguageCode: 'ru');
 
         final f1 = app.filteredRecipes;
         final f2 = app.filteredRecipes;

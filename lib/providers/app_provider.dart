@@ -525,6 +525,28 @@ class AppProvider extends ChangeNotifier {
     _isReady = true;
     notifyListeners();
 
+    // На Web / iPhone PWA: если вернулись с редиректа Google OAuth, сохраняем аккаунт и сразу синхронизируем
+    if (kIsWeb) {
+      unawaited(driveSyncService.completeWebOAuthIfPresent(_settings).then((res) async {
+        if (!res.success || _disposed) return;
+        final needsUpdate = res.fromRedirect ||
+            _settings.storagePreference != AppSettings.storageGoogleDrive ||
+            (res.email != null && _settings.connectedGoogleEmail != res.email);
+        if (needsUpdate) {
+          await updateSettings(
+            _settings.copyWith(
+              storagePreference: AppSettings.storageGoogleDrive,
+              connectedGoogleEmail: res.email ?? _settings.connectedGoogleEmail,
+            ),
+            syncToCloud: false,
+          );
+        }
+        if (res.fromRedirect && !_disposed) {
+          await syncWithGoogleDrive(allowInteractiveSignIn: false);
+        }
+      }));
+    }
+
     // Ленивая неблокирующая подгрузка расширенной базы КБЖУ после первого кадра
     unawaited(NutritionDatabase.ensureExtraLoaded().then((loaded) {
       if (loaded && !_disposed) {

@@ -36,9 +36,9 @@ void main() {
   });
 
   group('v1.2.0 Version, Settings & Locale Auto-Detection', () {
-    test('version constants match 1.4.0 (build 9)', () {
-      expect(UpdateService.currentVersion, '1.4.0');
-      expect(UpdateService.currentBuildNumber, 9);
+    test('version constants match 1.4.1 (build 10)', () {
+      expect(UpdateService.currentVersion, '1.4.1');
+      expect(UpdateService.currentBuildNumber, 10);
     });
 
     test('detectLocaleForLanguageCode maps RU/UK/BE/KK -> ru and others -> en', () {
@@ -46,10 +46,11 @@ void main() {
       expect(AppSettings.detectLocaleForLanguageCode('uk'), 'ru');
       expect(AppSettings.detectLocaleForLanguageCode('be'), 'ru');
       expect(AppSettings.detectLocaleForLanguageCode('kk'), 'ru');
+      expect(AppSettings.detectLocaleForLanguageCode(''), 'en');
+      expect(AppSettings.detectLocaleForLanguageCode(null), 'en');
       expect(AppSettings.detectLocaleForLanguageCode('en'), 'en');
       expect(AppSettings.detectLocaleForLanguageCode('fr'), 'en');
       expect(AppSettings.detectLocaleForLanguageCode('de'), 'en');
-      expect(AppSettings.detectLocaleForLanguageCode(''), 'ru');
     });
 
     test('fresh install auto-detects EN locale and requires onboarding, while v1.1.0 upgrade skips onboarding', () async {
@@ -442,7 +443,7 @@ void main() {
       );
       final app = AppProvider(updateService: UpdateService(client: mockClient));
       final timers = TimerProvider(timerService: app.timerService, storage: app.storage);
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await timers.initialize();
       addTearDown(() {
         timers.dispose();
@@ -519,7 +520,7 @@ void main() {
       );
       final app = AppProvider(updateService: UpdateService(client: mockClient));
       final timers = TimerProvider(timerService: app.timerService, storage: app.storage);
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await timers.initialize();
       addTearDown(() {
         timers.dispose();
@@ -561,7 +562,7 @@ void main() {
 
       SharedPreferences.setMockInitialValues({});
       final app = AppProvider();
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await app.completeOnboarding();
       addTearDown(app.dispose);
 
@@ -615,7 +616,7 @@ void main() {
 
       SharedPreferences.setMockInitialValues({});
       final app = AppProvider();
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await app.completeOnboarding();
       addTearDown(app.dispose);
 
@@ -697,7 +698,7 @@ void main() {
 
       SharedPreferences.setMockInitialValues({});
       final app = AppProvider();
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await app.completeOnboarding();
       addTearDown(app.dispose);
 
@@ -747,7 +748,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final app = AppProvider();
       final timers = TimerProvider(timerService: app.timerService, storage: app.storage);
-      await app.initialize();
+      await app.initialize(systemLanguageCode: 'ru');
       await app.completeOnboarding();
       await timers.initialize();
       addTearDown(() {

@@ -274,7 +274,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final storage = StorageRepository();
     final provider = AppProvider(storage: storage);
-    await provider.initialize();
+    await provider.initialize(systemLanguageCode: 'ru');
     addTearDown(provider.dispose);
 
     final item = CuratedSearchCatalog.searchLocalCurated('бешамель').first;
@@ -308,7 +308,7 @@ void main() {
       () async {
     SharedPreferences.setMockInitialValues({});
     final provider = AppProvider(storage: StorageRepository());
-    await provider.initialize();
+    await provider.initialize(systemLanguageCode: 'ru');
     addTearDown(provider.dispose);
 
     await provider.updateSettings(
@@ -359,7 +359,7 @@ void main() {
       driveSyncService: fakeDrive,
       autoSyncDebounceDuration: const Duration(milliseconds: 40),
     );
-    await provider.initialize();
+    await provider.initialize(systemLanguageCode: 'ru');
     addTearDown(provider.dispose);
 
     await provider.updateSettings(

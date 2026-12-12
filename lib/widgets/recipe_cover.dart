@@ -155,6 +155,12 @@ class RecipeCover extends StatelessWidget {
       'pan' => Icons.local_fire_department_rounded,
       'dessert' => Icons.cake_rounded,
       'plate' => Icons.dinner_dining_rounded,
+      'ramen' => Icons.ramen_dining_rounded,
+      'fish' => Icons.set_meal_rounded,
+      'bakery' => Icons.bakery_dining_rounded,
+      'herb' => Icons.eco_rounded,
+      'drink' => Icons.local_cafe_rounded,
+      'icecream' => Icons.icecream_rounded,
       _ => Icons.liquor_rounded,
     };
 

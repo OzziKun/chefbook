@@ -1,11 +1,11 @@
 {
-    "name": "ChefBook — Шеф-книга",
+    "name": "ChefBook — Chef Recipe Box",
     "short_name": "ChefBook",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#121216",
     "theme_color": "#F06A3E",
-    "description": "Профессиональная книга рецептов и техкарт для повара.",
+    "description": "Professional chef recipe book for tech sheets, preps, portion scaling, and nutrition calculation.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -13,6 +13,7 @@ import '../models/recipe.dart';
 import '../models/recipe_book.dart';
 import '../models/recipe_tag.dart';
 import '../models/shopping_item.dart';
+import 'web_google_oauth.dart';
 
 /// Сервис облачной синхронизации Google Drive API v3 REST + LWW слияние с tombstones
 class GoogleDriveSyncService {
@@ -22,26 +23,34 @@ class GoogleDriveSyncService {
   static const String _driveAppDataScope =
       'https://www.googleapis.com/auth/drive.appdata';
 
+  /// Публичный Google OAuth Web Client ID для работы синхронизации в Web и iPhone PWA из коробки
+  static const String defaultWebClientId =
+      '185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com';
+
   final http.Client _client;
   GoogleSignIn? _googleSignIn;
   GoogleSignInAccount? _currentUser;
+  String? _webAccessToken;
+  String? _webUserEmail;
 
   GoogleDriveSyncService({http.Client? client})
       : _client = client ?? http.Client();
 
   GoogleSignInAccount? get currentUser => _currentUser;
-  bool get isSignedIn => _currentUser != null;
+  bool get isSignedIn => _currentUser != null || _webAccessToken != null;
+
+  static String effectiveWebClientId(AppSettings settings) {
+    final custom = settings.googleClientIdWeb?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : defaultWebClientId;
+  }
+
+  String _scopeFor(AppSettings settings) =>
+      settings.googleDriveUseAppData ? _driveAppDataScope : _driveFileScope;
 
   GoogleSignIn _createSignIn(AppSettings settings) {
-    final scope = settings.googleDriveUseAppData
-        ? _driveAppDataScope
-        : _driveFileScope;
-    final webClientId = settings.googleClientIdWeb?.trim();
     return GoogleSignIn(
-      scopes: [scope],
-      clientId: (kIsWeb && webClientId != null && webClientId.isNotEmpty)
-          ? webClientId
-          : null,
+      scopes: [_scopeFor(settings)],
+      clientId: kIsWeb ? effectiveWebClientId(settings) : null,
     );
   }
 
@@ -49,21 +58,77 @@ class GoogleDriveSyncService {
   static const String androidReleaseSha1 =
       'BC:A3:6A:C1:6D:99:B8:4E:08:7A:FD:3E:20:EE:0A:A1:97:F5:76:D8';
 
-  /// Вход в Google-аккаунт (мягко обрабатывает отсутствие OAuth Client ID и ApiException 10)
+  Future<String?> _fetchEmailForToken(String accessToken) async {
+    try {
+      final resp = await _client.get(
+        Uri.parse('https://www.googleapis.com/oauth2/v3/userinfo'),
+        headers: {'Authorization': 'Bearer $accessToken'},
+      );
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          final email = decoded['email']?.toString().trim();
+          if (email != null && email.isNotEmpty) return email;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Проверяет возврат из Google OAuth Redirect (Web / iPhone PWA) или активный токен в sessionStorage
+  Future<({bool success, String? email, bool fromRedirect})>
+      completeWebOAuthIfPresent(AppSettings settings) async {
+    if (!kIsWeb) {
+      return (success: false, email: null, fromRedirect: false);
+    }
+    final redirectToken = consumeWebOAuthRedirectToken();
+    final token = redirectToken ?? _webAccessToken ?? getCachedWebOAuthToken();
+    if (token == null || token.isEmpty) {
+      return (success: false, email: null, fromRedirect: false);
+    }
+    _webAccessToken = token;
+    _webUserEmail ??=
+        await _fetchEmailForToken(token) ?? settings.connectedGoogleEmail;
+    return (
+      success: true,
+      email: _webUserEmail,
+      fromRedirect: redirectToken != null,
+    );
+  }
+
+  /// Вход в Google-аккаунт (Web/iOS PWA: прямой OAuth 2.0 Redirect без попапов и People API; Android/iOS native: GoogleSignIn)
   Future<({bool success, String? email, String message})> signIn(
     AppSettings settings,
   ) async {
     final isEn = settings.isEnglish;
     try {
-      if (kIsWeb &&
-          (settings.googleClientIdWeb == null ||
-              settings.googleClientIdWeb!.trim().isEmpty)) {
+      if (kIsWeb) {
+        final existing = await completeWebOAuthIfPresent(settings);
+        if (existing.success && _webAccessToken != null) {
+          final emailLabel = existing.email ?? 'Google Drive';
+          return (
+            success: true,
+            email: existing.email,
+            message: isEn
+                ? 'Connected account: $emailLabel'
+                : 'Аккаунт подключён: $emailLabel',
+          );
+        }
+
+        final started = startWebOAuthRedirect(
+          clientId: effectiveWebClientId(settings),
+          scope: _scopeFor(settings),
+        );
         return (
           success: false,
           email: null,
-          message: isEn
-              ? 'To sign in with Google on Web, set your Google OAuth Client ID below. Instant Google Drive / Files JSON backup works right away without OAuth.'
-              : 'Для входа в Google на Web укажите Google OAuth Client ID ниже. Файловый бэкап в Google Диск работает сразу без OAuth.',
+          message: started
+              ? (isEn
+                  ? 'Redirecting to Google Sign-In...'
+                  : 'Переход на страницу входа Google...')
+              : (isEn
+                  ? 'Could not start Google Sign-In redirect in this browser.'
+                  : 'Не удалось открыть страницу входа Google в этом браузере.'),
         );
       }
 
@@ -113,10 +178,9 @@ class GoogleDriveSyncService {
     AppSettings settings,
   ) async {
     try {
-      if (kIsWeb &&
-          (settings.googleClientIdWeb == null ||
-              settings.googleClientIdWeb!.trim().isEmpty)) {
-        return (success: false, email: null);
+      if (kIsWeb) {
+        final res = await completeWebOAuthIfPresent(settings);
+        return (success: res.success, email: res.email);
       }
       _googleSignIn ??= _createSignIn(settings);
       final account = await _googleSignIn!.signInSilently();
@@ -135,6 +199,9 @@ class GoogleDriveSyncService {
       await _googleSignIn?.signOut();
     } catch (_) {}
     _currentUser = null;
+    _webAccessToken = null;
+    _webUserEmail = null;
+    clearCachedWebOAuthToken();
   }
 
   /// Полный цикл синхронизации: Download -> Timestamp LWW Merge -> Upload
@@ -145,9 +212,9 @@ class GoogleDriveSyncService {
   }) async {
     final now = DateTime.now().toUtc();
     try {
-      if (_currentUser == null) {
+      if (!isSignedIn) {
         final silentRes = await signInSilently(settings);
-        if (!silentRes.success || _currentUser == null) {
+        if (!silentRes.success || !isSignedIn) {
           if (!allowInteractiveSignIn) {
             return SyncResult(
               success: false,
@@ -158,7 +225,7 @@ class GoogleDriveSyncService {
             );
           }
           final signInRes = await signIn(settings);
-          if (!signInRes.success || _currentUser == null) {
+          if (!signInRes.success || !isSignedIn) {
             return SyncResult(
               success: false,
               message: signInRes.message,
@@ -168,7 +235,9 @@ class GoogleDriveSyncService {
         }
       }
 
-      final authHeaders = await _currentUser!.authHeaders;
+      final Map<String, String> authHeaders = _webAccessToken != null
+          ? {'Authorization': 'Bearer $_webAccessToken'}
+          : await _currentUser!.authHeaders;
       final useAppData = settings.googleDriveUseAppData;
 
       String? folderId;
