@@ -14,6 +14,7 @@ import '../models/recipe_step.dart';
 import 'ai_service.dart';
 import 'ingredient_parser.dart';
 import 'recipe_importer_service.dart';
+import 'unit_converter_service.dart';
 
 /// Мультиисточниковый сервис поиска рецептов в интернете:
 /// 1) Курируемая русскоязычная база ChefBook (со стеммингом словоформ)
@@ -120,18 +121,32 @@ class RecipeSearchService {
     required AppSettings settings,
     required RecipeImporterService importer,
     AiService? aiService,
-    bool translateToRussian = true,
+    bool translateToRussian = false,
+    bool? translateToTargetLanguage,
+    String? targetLocale,
   }) async {
+    final shouldTranslate = translateToTargetLanguage ?? translateToRussian;
+    final effectiveLocale = shouldTranslate
+        ? AppSettings.normalizeLocaleCode(
+            targetLocale ??
+                (translateToTargetLanguage != null
+                    ? settings.localeCode
+                    : 'ru'),
+          )
+        : null;
+
     // 1. Готовый рецепт (ChefBook или TheMealDB)
     if (item.prebuiltRecipe != null) {
       Recipe resolved = item.prebuiltRecipe!;
       if (item.sourceName == 'TheMealDB' &&
-          translateToRussian &&
+          effectiveLocale != null &&
+          UnitConverterService.needsTranslation(resolved, effectiveLocale) &&
           settings.hasAiKey &&
           aiService != null) {
-        final translated = await aiService.translateRecipeToRussian(
+        final translated = await aiService.translateRecipe(
           recipe: resolved,
           settings: settings,
+          targetLocale: effectiveLocale,
         );
         if (translated != null) {
           resolved = translated.copyWith(isImported: true);
@@ -163,7 +178,8 @@ class RecipeSearchService {
       final imported = await importer.importFromUrl(
         url: item.sourceUrl!,
         settings: settings,
-        translateToRussian: translateToRussian,
+        translateToTargetLanguage: shouldTranslate,
+        targetLocale: effectiveLocale,
       );
       if (imported.recipe != null) {
         final r = imported.recipe!;

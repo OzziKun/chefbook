@@ -478,6 +478,7 @@ abstract final class UnitConverterService {
               instruction: st.instruction,
               timerSeconds: st.timerSeconds,
               tip: st.tip,
+              section: st.section,
             ))
         .toList();
 

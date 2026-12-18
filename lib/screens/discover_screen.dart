@@ -126,47 +126,56 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     }
 
     setState(() => _savingId = item.id);
-    final resolved = await provider.searchService.resolveFullRecipe(
-      item,
-      settings: provider.settings,
-      importer: provider.importerService,
-      aiService: provider.aiService,
-      translateToRussian: provider.settings.autoTranslateImports,
-    );
-    if (!context.mounted) return;
-    if (resolved.recipe == null) {
+    try {
+      final resolved = await provider.searchService.resolveFullRecipe(
+        item,
+        settings: provider.settings,
+        importer: provider.importerService,
+        aiService: provider.aiService,
+        translateToTargetLanguage: provider.settings.autoTranslateImports,
+        targetLocale: provider.settings.localeCode,
+      );
+      if (!context.mounted) return;
+      if (resolved.recipe == null) {
+        setState(() => _savingId = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(resolved.error ?? s.previewLoadErrorTitle),
+          ),
+        );
+        return;
+      }
+
+      final toSave = resolved.recipe!;
+      await provider.saveRecipe(toSave);
+      if (!context.mounted) return;
       setState(() => _savingId = null);
+
+      ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(resolved.error ?? s.previewLoadErrorTitle),
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text(s.savedSnack(toSave.title)),
+          action: SnackBarAction(
+            label: s.open,
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => RecipeDetailScreen(recipeId: toSave.id),
+                ),
+              );
+            },
+          ),
         ),
       );
-      return;
+    } catch (e) {
+      if (!context.mounted) return;
+      setState(() => _savingId = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${s.previewLoadErrorTitle}: $e')),
+      );
     }
-
-    final toSave = resolved.recipe!;
-    await provider.saveRecipe(toSave);
-    if (!context.mounted) return;
-    setState(() => _savingId = null);
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        duration: const Duration(seconds: 4),
-        content: Text(s.savedSnack(toSave.title)),
-        action: SnackBarAction(
-          label: s.open,
-          onPressed: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => RecipeDetailScreen(recipeId: toSave.id),
-              ),
-            );
-          },
-        ),
-      ),
-    );
   }
 
   @override

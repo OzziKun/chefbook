@@ -621,10 +621,10 @@ class AppStrings {
   String get testBtn => t('Проверить', 'Test');
   String get testingBtn => t('Проверка...', 'Testing...');
   String get autoTranslateTitle =>
-      t('Автоперевод иностранных рецептов', 'Auto-translate foreign recipes');
+      t('Автоперевод при импорте', 'Auto-translate on import');
   String get autoTranslateSubtitle => t(
-        'Автоматически переводить импортированные EN-рецепты на русский',
-        'Automatically translate imported foreign recipes using AI',
+        'Автоматически переводить иностранные рецепты на русский при импорте',
+        'Automatically translate foreign recipes to English on import',
       );
   String get catalogDbHeader => t('КАТАЛОГ И БАЗА ДАННЫХ', 'CATALOG & DATABASE');
   String get manageCategoriesTags =>
@@ -683,12 +683,12 @@ class AppStrings {
         'Paste a recipe URL (any website or language)',
       );
   String get pasteUrlDesc => t(
-        'Сначала запускается бесплатный локальный парсер (Schema.org JSON-LD / HTML), затем при необходимости — AI-фолбэк и перевод на русский.',
-        'Runs the free local parser (Schema.org JSON-LD / HTML) first, then AI fallback & translation if needed.',
+        'Сначала запускается бесплатный локальный парсер (Schema.org / HTML), затем при необходимости — AI-фолбэк и перевод.',
+        'Runs the free local parser (Schema.org / HTML) first, with optional AI fallback and translation.',
       );
   String get pasteBtn => t('Вставить', 'Paste');
   String get translateToRuSwitch =>
-      t('Перевести на русский язык (AI)', 'Translate to Russian (AI)');
+      t('Перевести на русский (AI)', 'Translate to English (AI)');
   String get extractRecipeBtn => t('Извлечь рецепт', 'Extract recipe');
   String get extractingRecipeBtn => t('Извлечение рецепта...', 'Extracting recipe...');
   String get parseLog => t('Лог разбора:', 'Parser log:');
@@ -1129,4 +1129,87 @@ class AppStrings {
         'Написать автору ChefBook напрямую',
         'Send feedback directly to the developer',
       );
+  String get addSectionBtn => t('Раздел', 'Section');
+  String get sectionFieldLabel =>
+      t('Раздел (напр. Бисквит, Крем)', 'Section (e.g. Sponge, Glaze)');
+  String get sectionsSummaryLabel => t('Разделы', 'Sections');
+  String get extractSectionToPrepBtn =>
+      t('В заготовку (П/Ф)', 'Extract to Prep');
+  String get extractSectionDialogTitle =>
+      t('Вынести раздел в заготовку', 'Extract section to Prep');
+  String get replaceSectionWithPrepLabel => t(
+        'Заменить раздел ссылкой на заготовку в этом рецепте',
+        'Replace this section with a linked prep in this recipe',
+      );
+  String sectionExtractedSnack(String name) =>
+      t('Заготовка «$name» создана', 'Prep "$name" created');
+
+  // ==================== ГОЛОСОВОЙ ВВОД (FREE & AI PRO) ====================
+  String get voiceSettingsTitle =>
+      t('Голосовой ввод рецептов', 'Voice Recipe Input');
+  String get voiceModeFreeLabel => t('Бесплатный', 'Free (Device)');
+  String get voiceModeAiProLabel => t('AI Pro', 'AI Pro');
+  String get voiceModeFreeDesc => t(
+        'Распознавание речи встроенными средствами устройства + локальный кулинарный разбор (без AI-ключа).',
+        'Uses built-in device speech recognition + local culinary parser (no AI key needed).',
+      );
+  String get voiceModeAiProDesc => t(
+        'Запись аудио и нейросетевой разбор (Gemini / OpenAI Whisper): разговорные меры, секции и таймеры.',
+        'Audio capture + AI parsing (Gemini / OpenAI Whisper): colloquial units, sections & timers.',
+      );
+  String get voiceAiProTestBtn =>
+      t('Проверить Pro-режим', 'Test Pro mode');
+  String get voiceAiProTestingBtn => t('Проверка Pro...', 'Testing Pro...');
+  String get voiceFutureProNote => t(
+        'Сейчас открыто для теста со своим ключом. В v2.0 все AI-функции перейдут в подписку ChefBook Pro.',
+        'Open for BYOK testing now. All AI features will move into ChefBook Pro in v2.0.',
+      );
+  String get addVoiceRecipeTitle =>
+      t('Продиктовать рецепт', 'Dictate recipe');
+  String get addVoiceRecipeSubtitleFree => t(
+        'Голос -> техкарта (бесплатный локальный разбор)',
+        'Voice -> recipe card (free device mode)',
+      );
+  String get addVoiceRecipeSubtitlePro => t(
+        'Аудио -> техкарта через AI Pro (секции и таймеры)',
+        'Audio -> structured recipe via AI Pro',
+      );
+  String get dictateWithVoiceBtn => t('Продиктовать', 'Dictate');
+  String get dictateNoteTooltip =>
+      t('Надиктовать заметку', 'Dictate note');
+  String get voiceSheetTitleRecipe =>
+      t('Голосовая диктовка рецепта', 'Voice Recipe Dictation');
+  String get voiceSheetTitleText => t('Голосовая диктовка', 'Voice Dictation');
+  String get voiceTapToSpeak => t('Нажмите и диктуйте', 'Tap mic to speak');
+  String get voiceListening =>
+      t('Слушаю речь... Нажмите, чтобы остановить', 'Listening... Tap to stop');
+  String get voiceRecordingAi =>
+      t('Идёт запись аудио для AI Pro... Нажмите стоп', 'Recording audio for AI Pro... Tap to stop');
+  String get voiceProcessing =>
+      t('Собираю техкарту...', 'Processing dictation...');
+  String get voiceTranscriptLabel =>
+      t('Распознанный текст (можно поправить)', 'Transcript (editable)');
+  String get voiceTranscriptHint => t(
+        'Например: Борщ домашний. Ингредиенты: 200 г говядины, полкило картофеля, пол чайной ложки соли. Приготовление: варить полчаса.',
+        'Example: Tomato soup. Ingredients: two hundred grams tomatoes, half a teaspoon salt. Steps: simmer for half an hour.',
+      );
+  String get voiceParseRecipeBtn => t('Разобрать в техкарту', 'Parse recipe');
+  String get voiceInsertTextBtn => t('Вставить текст', 'Insert text');
+  String get voiceSaveRecipeBtn => t('Сохранить рецепт', 'Save recipe');
+  String get voiceEditRecipeBtn => t('Редактировать', 'Edit first');
+  String get voiceNoKeyFallbackBanner => t(
+        'Выбран AI Pro, но API-ключ не задан — использован бесплатный локальный разбор.',
+        'AI Pro is selected without an API key — fell back to free local parsing.',
+      );
+  String get voicePermissionDeniedMsg => t(
+        'Нет доступа к микрофону. Разрешите микрофон или используйте ввод с клавиатуры.',
+        'Microphone permission denied. Allow mic access or dictate via keyboard.',
+      );
+  String get voiceUnavailableHint => t(
+        'Нативный микрофон недоступен на этой платформе — можно вставить текст или продиктовать с клавиатуры.',
+        'Native microphone unavailable here — you can paste text or use keyboard dictation.',
+      );
+  String get voiceModeBadgeFree => t('Free', 'Free');
+  String get voiceModeBadgePro => t('AI Pro', 'AI Pro');
+  String get voiceOpenSettingsBtn => t('Настройки AI', 'AI Settings');
 }

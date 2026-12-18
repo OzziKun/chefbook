@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../l10n/app_strings.dart';
 import '../models/app_settings.dart';
+import '../models/ingredient.dart';
 import '../models/kitchen_timer.dart';
 import '../models/meal_plan_entry.dart';
 import '../models/nutrition_info.dart';
@@ -1025,215 +1026,444 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
         ),
         const SizedBox(height: 8),
         Card(
+          clipBehavior: Clip.antiAlias,
           child: recipe.ingredients.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(s.noIngredientsYet),
                 )
-              : ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: recipe.ingredients.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, idx) {
-                    final ing = recipe.ingredients[idx];
-                    final checked =
-                        provider.isIngredientChecked(recipe.id, ing.id);
-                    final scaledAmount = ing.amount * _scaleFactor;
-                    final converted = UnitConverterService.convertIngredient(
-                      ingredient: ing,
-                      scaledAmount: scaledAmount,
-                      targetSystem: activeUnitSystem,
-                      localeCode: s.localeCode,
-                      nutritionService: provider.nutritionService,
-                    );
-                    final amountText = converted.displayAmount.isEmpty
-                        ? converted.unit
-                        : '${converted.displayAmount} ${converted.unit}'.trim();
-                    final subRecipe = ing.isSubRecipe
-                        ? provider.getRecipeById(ing.subRecipeId!)
-                        : null;
-
-                    return Container(
-                      decoration: ing.isSubRecipe
-                          ? BoxDecoration(
-                              border: Border(
-                                left: BorderSide(
-                                  color: sem.prepBadge,
-                                  width: 3.5,
-                                ),
-                              ),
-                            )
-                          : null,
-                      child: InkWell(
-                        onTap: () => provider.toggleIngredientChecked(
-                            recipe.id, ing.id),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              SizedBox(
-                                width: 32,
-                                height: 32,
-                                child: Checkbox(
-                                  value: checked,
-                                  onChanged: (_) =>
-                                      provider.toggleIngredientChecked(
-                                          recipe.id, ing.id),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Opacity(
-                                  opacity: checked ? 0.48 : 1.0,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          Text(
-                                            ing.name,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyMedium
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w500,
-                                                  decoration: checked
-                                                      ? TextDecoration
-                                                          .lineThrough
-                                                      : null,
-                                                ),
-                                          ),
-                                          if (subRecipe != null)
-                                            InkWell(
-                                              onTap: () {
-                                                final requiredGrams = provider
-                                                        .nutritionService
-                                                        .estimateIngredientGrams(
-                                                          ing,
-                                                          provider.recipesById,
-                                                        ) *
-                                                    _scaleFactor;
-                                                Navigator.of(context).push(
-                                                  MaterialPageRoute<void>(
-                                                    builder: (_) =>
-                                                        RecipeDetailScreen(
-                                                      recipeId: subRecipe.id,
-                                                      initialTargetWeightGrams:
-                                                          requiredGrams > 0
-                                                              ? requiredGrams
-                                                              : null,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                ChefTokens.radiusXs,
-                                              ),
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 7,
-                                                  vertical: 2.5,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: sem.prepBadgeBg,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                    ChefTokens.radiusXs,
-                                                  ),
-                                                ),
-                                                child: Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      s.prepBadge,
-                                                      style: TextStyle(
-                                                        fontSize: 10,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: sem.prepBadge,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 3),
-                                                    Icon(
-                                                      Icons.open_in_new_rounded,
-                                                      size: 11,
-                                                      color: sem.prepBadge,
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                      if (subRecipe != null)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 2),
-                                          child: Text(
-                                            s.subRecipeTapHint(
-                                              ChefFormatters.ingredientsCount(
-                                                subRecipe.ingredients.length,
-                                                localeCode: s.localeCode,
-                                              ),
-                                              amountText,
-                                            ),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(color: sem.prepBadge),
-                                          ),
-                                        )
-                                      else if (ing.note != null &&
-                                          ing.note!.trim().isNotEmpty)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 2),
-                                          child: Text(
-                                            ing.note!,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Opacity(
-                                opacity: checked ? 0.48 : 1.0,
-                                child: Text(
-                                  amountText,
-                                  style: ChefTextStyles.ingredientQty(
-                                    context,
-                                    color: ing.isSubRecipe
-                                        ? sem.prepBadge
-                                        : cs.onSurface,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+              : _buildIngredientsCardList(
+                  context,
+                  provider,
+                  recipe,
+                  activeUnitSystem,
+                  cs,
+                  sem,
+                  s,
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _buildIngredientsCardList(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    MeasurementSystem activeUnitSystem,
+    ColorScheme cs,
+    ChefSemanticColors sem,
+    AppStrings s,
+  ) {
+    final rows = <Widget>[];
+    String? prevSection;
+
+    for (var idx = 0; idx < recipe.ingredients.length; idx++) {
+      final ing = recipe.ingredients[idx];
+      final rawSec = ing.section?.trim();
+      final sec = (rawSec == null || rawSec.isEmpty) ? null : rawSec;
+
+      if (sec != null && sec != prevSection) {
+        if (rows.isNotEmpty) {
+          rows.add(const Divider(height: 1));
+        }
+        rows.add(
+          _buildIngredientSectionHeader(
+            context,
+            provider,
+            recipe,
+            sec,
+            cs,
+            sem,
+            s,
+          ),
+        );
+      } else if (idx > 0) {
+        rows.add(const Divider(height: 1));
+      }
+      prevSection = sec;
+
+      rows.add(
+        _buildIngredientRowTile(
+          context,
+          provider,
+          recipe,
+          ing,
+          activeUnitSystem,
+          cs,
+          sem,
+          s,
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
+  }
+
+  Widget _buildIngredientSectionHeader(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    String sectionName,
+    ColorScheme cs,
+    ChefSemanticColors sem,
+    AppStrings s,
+  ) {
+    return Container(
+      width: double.infinity,
+      color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+      padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              sectionName,
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: cs.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: () => _showExtractSectionToPrepDialog(
+              context,
+              provider,
+              recipe,
+              sectionName,
+              s,
+            ),
+            icon: Icon(Icons.layers_outlined, size: 15, color: sem.prepBadge),
+            label: Text(
+              s.extractSectionToPrepBtn,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: sem.prepBadge,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIngredientRowTile(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    Ingredient ing,
+    MeasurementSystem activeUnitSystem,
+    ColorScheme cs,
+    ChefSemanticColors sem,
+    AppStrings s,
+  ) {
+    final checked = provider.isIngredientChecked(recipe.id, ing.id);
+    final scaledAmount = ing.amount * _scaleFactor;
+    final converted = UnitConverterService.convertIngredient(
+      ingredient: ing,
+      scaledAmount: scaledAmount,
+      targetSystem: activeUnitSystem,
+      localeCode: s.localeCode,
+      nutritionService: provider.nutritionService,
+    );
+    final amountText = converted.displayAmount.isEmpty
+        ? converted.unit
+        : '${converted.displayAmount} ${converted.unit}'.trim();
+    final subRecipe =
+        ing.isSubRecipe ? provider.getRecipeById(ing.subRecipeId!) : null;
+
+    return Container(
+      decoration: ing.isSubRecipe
+          ? BoxDecoration(
+              border: Border(
+                left: BorderSide(
+                  color: sem.prepBadge,
+                  width: 3.5,
+                ),
+              ),
+            )
+          : null,
+      child: InkWell(
+        onTap: () => provider.toggleIngredientChecked(recipe.id, ing.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 10,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: Checkbox(
+                  value: checked,
+                  onChanged: (_) =>
+                      provider.toggleIngredientChecked(recipe.id, ing.id),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Opacity(
+                  opacity: checked ? 0.48 : 1.0,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            ing.name,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  decoration: checked
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                          ),
+                          if (subRecipe != null)
+                            InkWell(
+                              onTap: () {
+                                final requiredGrams = provider.nutritionService
+                                        .estimateIngredientGrams(
+                                          ing,
+                                          provider.recipesById,
+                                        ) *
+                                    _scaleFactor;
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => RecipeDetailScreen(
+                                      recipeId: subRecipe.id,
+                                      initialTargetWeightGrams:
+                                          requiredGrams > 0
+                                              ? requiredGrams
+                                              : null,
+                                    ),
+                                  ),
+                                );
+                              },
+                              borderRadius:
+                                  BorderRadius.circular(ChefTokens.radiusXs),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: sem.prepBadgeBg,
+                                  borderRadius: BorderRadius.circular(
+                                    ChefTokens.radiusXs,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      s.prepBadge,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: sem.prepBadge,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Icon(
+                                      Icons.open_in_new_rounded,
+                                      size: 11,
+                                      color: sem.prepBadge,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (subRecipe != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            s.subRecipeTapHint(
+                              ChefFormatters.ingredientsCount(
+                                subRecipe.ingredients.length,
+                                localeCode: s.localeCode,
+                              ),
+                              amountText,
+                            ),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: sem.prepBadge),
+                          ),
+                        )
+                      else if (ing.note != null && ing.note!.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            ing.note!,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Opacity(
+                opacity: checked ? 0.48 : 1.0,
+                child: Text(
+                  amountText,
+                  style: ChefTextStyles.ingredientQty(
+                    context,
+                    color: ing.isSubRecipe ? sem.prepBadge : cs.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showExtractSectionToPrepDialog(
+    BuildContext context,
+    AppProvider provider,
+    Recipe recipe,
+    String sectionName,
+    AppStrings s,
+  ) async {
+    final targetNorm = sectionName.trim().toLowerCase();
+    final sectionIngredients = recipe.ingredients
+        .where((i) => (i.section?.trim().toLowerCase() ?? '') == targetNorm)
+        .toList();
+    if (sectionIngredients.isEmpty) return;
+
+    final matchingSteps = recipe.steps
+        .where((st) => (st.section?.trim().toLowerCase() ?? '') == targetNorm)
+        .toList();
+
+    double estGrams = 0;
+    for (final ing in sectionIngredients) {
+      estGrams += provider.nutritionService.estimateIngredientGrams(
+        ing,
+        provider.recipesById,
+      );
+    }
+    final defaultWeight = estGrams > 0 ? estGrams.roundToDouble() : 100.0;
+
+    final cleanedSection = sectionName
+        .replaceFirst(RegExp(r'^(?:для|на|for)\s+', caseSensitive: false), '')
+        .trim();
+    final displaySection = cleanedSection.isNotEmpty
+        ? cleanedSection[0].toUpperCase() + cleanedSection.substring(1)
+        : sectionName;
+    final defaultTitle = '$displaySection — ${recipe.title}';
+
+    final summaryText =
+        '${ChefFormatters.ingredientsCount(sectionIngredients.length, localeCode: s.localeCode)} · '
+        '~${ChefFormatters.formatWeightCompact(defaultWeight, localeCode: s.localeCode)}';
+
+    final dialogRes = await showDialog<_ExtractSectionDialogResult>(
+      context: context,
+      builder: (_) => _ExtractSectionDialog(
+        initialTitle: defaultTitle,
+        summaryText: summaryText,
+        strings: s,
+      ),
+    );
+
+    if (dialogRes == null || dialogRes.title.isEmpty || !context.mounted) return;
+    final prepTitle = dialogRes.title;
+    final replaceInParent = dialogRes.replaceInParent;
+
+    const uuid = Uuid();
+    final now = DateTime.now().toUtc();
+    final newPrepId = uuid.v4();
+    final newPrep = Recipe(
+      id: newPrepId,
+      title: prepTitle,
+      description: recipe.title,
+      bookId: recipe.effectiveBookId,
+      categoryIds: const ['cat_prep'],
+      placeholderColorIndex: prepTitle.hashCode.abs() % 6,
+      servings: recipe.servings,
+      targetYieldGrams: estGrams > 0 ? defaultWeight : null,
+      isPrep: true,
+      isImported: recipe.isImported,
+      ingredients: sectionIngredients
+          .map((i) => i.copyWith(clearSection: true))
+          .toList(),
+      steps: [
+        for (var i = 0; i < matchingSteps.length; i++)
+          matchingSteps[i].copyWith(order: i + 1, clearSection: true),
+      ],
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await provider.saveRecipe(newPrep);
+
+    if (replaceInParent) {
+      final nextIngredients = <Ingredient>[];
+      var inserted = false;
+      for (final ing in recipe.ingredients) {
+        if ((ing.section?.trim().toLowerCase() ?? '') == targetNorm) {
+          if (!inserted) {
+            nextIngredients.add(
+              Ingredient(
+                id: uuid.v4(),
+                name: prepTitle,
+                amount: defaultWeight,
+                unit: UnitConverterService.defaultUnitForLocale(s.localeCode),
+                subRecipeId: newPrepId,
+              ),
+            );
+            inserted = true;
+          }
+        } else {
+          nextIngredients.add(ing);
+        }
+      }
+      await provider.saveRecipe(
+        recipe.copyWith(ingredients: nextIngredients, updatedAt: now),
+      );
+    }
+
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
+        content: Text(s.sectionExtractedSnack(prepTitle)),
+        action: SnackBarAction(
+          label: s.open,
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => RecipeDetailScreen(recipeId: newPrepId),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -1245,6 +1475,51 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
     AppStrings s,
   ) {
     final cs = Theme.of(context).colorScheme;
+    final stepWidgets = <Widget>[];
+    String? prevStepSection;
+    for (var i = 0; i < recipe.steps.length; i++) {
+      final step = recipe.steps[i];
+      final rawSec = step.section?.trim();
+      final sec = (rawSec == null || rawSec.isEmpty) ? null : rawSec;
+      if (sec != null && sec != prevStepSection) {
+        stepWidgets.add(
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 6, bottom: 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(ChefTokens.radiusXs),
+              ),
+              child: Text(
+                sec,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: cs.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+          ),
+        );
+      }
+      prevStepSection = sec;
+      stepWidgets.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _buildStepCard(
+            context,
+            provider,
+            recipe,
+            step,
+            i + 1,
+            cs,
+            sem,
+            s,
+          ),
+        ),
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1266,20 +1541,7 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
             ),
           )
         else
-          for (var i = 0; i < recipe.steps.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _buildStepCard(
-                context,
-                provider,
-                recipe,
-                recipe.steps[i],
-                i + 1,
-                cs,
-                sem,
-                s,
-              ),
-            ),
+          ...stepWidgets,
       ],
     );
   }
@@ -1488,34 +1750,69 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                   const SizedBox(height: 12),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 320),
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final ing in recipe.ingredients)
-                          CheckboxListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            value: selectedIds.contains(ing.id),
-                            title: Text(ing.name),
-                            secondary: Text(
-                              ChefFormatters.formatAmount(
-                                ing.amount * _scaleFactor,
-                                ing.unit,
-                                localeCode: s.localeCode,
+                    child: Builder(
+                      builder: (ctx) {
+                        final tiles = <Widget>[];
+                        String? prevSec;
+                        for (final ing in recipe.ingredients) {
+                          final rawSec = ing.section?.trim();
+                          final sec = (rawSec == null || rawSec.isEmpty)
+                              ? null
+                              : rawSec;
+                          if (sec != null && sec != prevSec) {
+                            tiles.add(
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: tiles.isEmpty ? 0 : 8,
+                                  bottom: 2,
+                                ),
+                                child: Text(
+                                  sec,
+                                  style: Theme.of(ctx)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        color: Theme.of(ctx)
+                                            .colorScheme
+                                            .primary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
                               ),
-                              style: ChefTextStyles.ingredientQty(ctx),
+                            );
+                          }
+                          prevSec = sec;
+                          tiles.add(
+                            CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: selectedIds.contains(ing.id),
+                              title: Text(ing.name),
+                              secondary: Text(
+                                ChefFormatters.formatAmount(
+                                  ing.amount * _scaleFactor,
+                                  ing.unit,
+                                  localeCode: s.localeCode,
+                                ),
+                                style: ChefTextStyles.ingredientQty(ctx),
+                              ),
+                              onChanged: (v) {
+                                setSheetState(() {
+                                  if (v == true) {
+                                    selectedIds.add(ing.id);
+                                  } else {
+                                    selectedIds.remove(ing.id);
+                                  }
+                                });
+                              },
                             ),
-                            onChanged: (v) {
-                              setSheetState(() {
-                                if (v == true) {
-                                  selectedIds.add(ing.id);
-                                } else {
-                                  selectedIds.remove(ing.id);
-                                }
-                              });
-                            },
-                          ),
-                      ],
+                          );
+                        }
+                        return ListView(
+                          shrinkWrap: true,
+                          children: tiles,
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -1957,7 +2254,13 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
     buf
       ..writeln()
       ..writeln('${s.ingredientsHeader(recipe.ingredients.length)}:');
+    String? prevIngSec;
     for (final ing in recipe.ingredients) {
+      final sec = ing.section?.trim();
+      if (sec != null && sec.isNotEmpty && sec != prevIngSec) {
+        buf.writeln('[$sec]');
+      }
+      prevIngSec = (sec != null && sec.isNotEmpty) ? sec : null;
       buf.writeln(
         '• ${ing.name} — ${ChefFormatters.formatAmount(ing.amount * scaleFactor, ing.unit, localeCode: s.localeCode)}'
         '${ing.note != null ? ' (${ing.note})' : ''}',
@@ -1968,8 +2271,15 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
       buf
         ..writeln()
         ..writeln('${s.isEn ? 'PREPARATION' : 'ПРИГОТОВЛЕНИЕ'}:');
+      String? prevStepSec;
       for (var i = 0; i < recipe.steps.length; i++) {
-        buf.writeln('${i + 1}. ${recipe.steps[i].instruction}');
+        final step = recipe.steps[i];
+        final sec = step.section?.trim();
+        if (sec != null && sec.isNotEmpty && sec != prevStepSec) {
+          buf.writeln('[$sec]');
+        }
+        prevStepSec = (sec != null && sec.isNotEmpty) ? sec : null;
+        buf.writeln('${i + 1}. ${step.instruction}');
       }
     }
 
@@ -2163,6 +2473,103 @@ class _HeroPill extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ExtractSectionDialogResult {
+  final String title;
+  final bool replaceInParent;
+
+  const _ExtractSectionDialogResult({
+    required this.title,
+    required this.replaceInParent,
+  });
+}
+
+class _ExtractSectionDialog extends StatefulWidget {
+  final String initialTitle;
+  final String summaryText;
+  final AppStrings strings;
+
+  const _ExtractSectionDialog({
+    required this.initialTitle,
+    required this.summaryText,
+    required this.strings,
+  });
+
+  @override
+  State<_ExtractSectionDialog> createState() => _ExtractSectionDialogState();
+}
+
+class _ExtractSectionDialogState extends State<_ExtractSectionDialog> {
+  late final TextEditingController _titleCtrl;
+  bool _replaceInParent = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleCtrl = TextEditingController(text: widget.initialTitle);
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return AlertDialog(
+      title: Text(s.extractSectionDialogTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.summaryText,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _titleCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: s.recipeNameRequired,
+              ),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _replaceInParent,
+              title: Text(
+                s.replaceSectionWithPrepLabel,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              onChanged: (v) =>
+                  setState(() => _replaceInParent = v ?? true),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(
+            context,
+            _ExtractSectionDialogResult(
+              title: _titleCtrl.text.trim(),
+              replaceInParent: _replaceInParent,
+            ),
+          ),
+          child: Text(s.create),
+        ),
+      ],
     );
   }
 }

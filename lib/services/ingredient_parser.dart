@@ -188,12 +188,148 @@ abstract final class IngredientParser {
     return null;
   }
 
+  /// Разбирает строку ингредиента с учётом заголовка раздела или списка через запятую/точку с запятой.
+  /// Примеры:
+  /// - "Для бисквита: 70 г муки, 50 г масла, 1 яйцо" -> section: "Для бисквита", items: [3 строки]
+  /// - "Для суфле:" -> section: "Для суфле", items: []
+  /// - "200 г муки" -> section: null, items: ["200 г муки"]
+  static ({String? section, List<String> items}) parseSectionOrItems(
+    String rawLine,
+  ) {
+    var line = rawLine.trim();
+    if (line.isEmpty) return (section: null, items: const []);
+    line = line
+        .replaceFirst(RegExp(r'^(?:[\-\•\*\–\—\·]|\d+[\.\)])\s+'), '')
+        .trim();
+    if (line.isEmpty) return (section: null, items: const []);
+
+    final hasDigits = RegExp(r'[0-9½⅓⅔¼¾⅛⅜⅝⅞]').hasMatch(line);
+
+    // 1. Встроенный раздел: "Для бисквита: 70 г муки, 50 г масла..."
+    final colonIdx = line.indexOf(':');
+    if (colonIdx > 0 && colonIdx < line.length - 1) {
+      final left = line.substring(0, colonIdx).trim();
+      final right = line.substring(colonIdx + 1).trim();
+      final leftHasDigits = RegExp(r'[0-9½⅓⅔¼¾⅛⅜⅝⅞]').hasMatch(left);
+      if (!leftHasDigits && left.length <= 50 && right.isNotEmpty) {
+        final isSectionPrefix = RegExp(
+          r'^(для|на|for)\s+',
+          caseSensitive: false,
+        ).hasMatch(left);
+        final splitRight = splitIngredientList(right);
+        if (isSectionPrefix || splitRight.length >= 2) {
+          return (
+            section: _cleanSectionTitle(left),
+            items: splitRight,
+          );
+        }
+      }
+    }
+
+    // 2. Отдельный заголовок раздела: "Для бисквита:", "Бисквит:", "Для суфле"
+    if (!hasDigits && line.length <= 60) {
+      final endsWithColon = line.endsWith(':');
+      final cleanCandidate = _cleanSectionTitle(line);
+      final matchesPrepPrefix = RegExp(
+        r'^(для\s+.+|for\s+(?:the\s+)?.+)$',
+        caseSensitive: false,
+      ).hasMatch(cleanCandidate);
+      final matchesCulinarySection = RegExp(
+        r'^(?:бисквит|суфле|крем|глазурь|шоколадная глазурь|тесто|основа|начинка|соус|маринад|подача|украшение|сироп|заправка|ганаш|карамель|меренга|sponge|cake|souffle|soufflé|cream|filling|glaze|frosting|icing|sauce|crust|dough|batter|topping|marinade|dressing|garnish|syrup|ganache)$',
+        caseSensitive: false,
+      ).hasMatch(cleanCandidate.toLowerCase());
+
+      if ((endsWithColon &&
+              !RegExp(
+                r'^(ингредиенты|состав|продукты|ingredients)$',
+                caseSensitive: false,
+              ).hasMatch(cleanCandidate)) ||
+          matchesPrepPrefix ||
+          matchesCulinarySection) {
+        return (section: cleanCandidate, items: const []);
+      }
+    }
+
+    // 3. Перечисление нескольких ингредиентов через запятую или точку с запятой
+    final split = splitIngredientList(line);
+    if (split.length >= 2) {
+      return (section: null, items: split);
+    }
+
+    // 4. Обычный одиночный ингредиент
+    return (section: null, items: [line]);
+  }
+
+  /// Разбивает строку-перечисление ("70 г муки, 50 г масла, 1 яйцо") на отдельные позиции,
+  /// не разрезая десятичные запятые ("1,5 ч.л.") и уточнения в скобках.
+  static List<String> splitIngredientList(String text) {
+    final cleaned = text.trim();
+    if (cleaned.isEmpty) return const [];
+
+    final rawParts = <String>[];
+    final buf = StringBuffer();
+    var parenDepth = 0;
+
+    for (var i = 0; i < cleaned.length; i++) {
+      final ch = cleaned[i];
+      if (ch == '(') {
+        parenDepth++;
+        buf.write(ch);
+      } else if (ch == ')') {
+        if (parenDepth > 0) parenDepth--;
+        buf.write(ch);
+      } else if (parenDepth == 0 && (ch == ';' || ch == ',')) {
+        if (ch == ',') {
+          final prevIsDigit = i > 0 && RegExp(r'\d').hasMatch(cleaned[i - 1]);
+          final nextIsDigit =
+              i + 1 < cleaned.length && RegExp(r'\d').hasMatch(cleaned[i + 1]);
+          if (prevIsDigit && nextIsDigit) {
+            buf.write(ch);
+            continue;
+          }
+        }
+        final part =
+            buf.toString().trim().replaceAll(RegExp(r'\.+$'), '').trim();
+        if (part.isNotEmpty) rawParts.add(part);
+        buf.clear();
+      } else {
+        buf.write(ch);
+      }
+    }
+    final tail = buf.toString().trim().replaceAll(RegExp(r'\.+$'), '').trim();
+    if (tail.isNotEmpty) rawParts.add(tail);
+
+    if (rawParts.length < 2) return [cleaned];
+
+    final ingredientLikeCount =
+        rawParts.where(_looksLikeIngredientFragment).length;
+    if (ingredientLikeCount >= 2) {
+      return rawParts;
+    }
+    return [cleaned];
+  }
+
+  static bool _looksLikeIngredientFragment(String s) {
+    return RegExp(
+      r'[0-9½⅓⅔¼¾⅛⅜⅝⅞]|по вкусу|to taste|щепотк|pinch',
+      caseSensitive: false,
+    ).hasMatch(s);
+  }
+
+  static String _cleanSectionTitle(String raw) {
+    var s = raw.trim().replaceAll(RegExp(r'[:\-\—\–\.]+$'), '').trim();
+    if (s.isEmpty) return raw.trim();
+    return s[0].toUpperCase() + s.substring(1);
+  }
+
   /// Парсит строку ингредиента:
   /// - "200 г муки (просеянной)"
   /// - "Мука пшеничная — 200 г"
   /// - "1 1/2 tbsp olive oil (extra virgin)"
   /// - "Соль по вкусу"
-  static Ingredient parseLine(String rawLine, {String? id}) {
+  static Ingredient parseLine(String rawLine, {String? id, String? section}) {
+    final normalizedSection =
+        (section != null && section.trim().isNotEmpty) ? section.trim() : null;
     var line = rawLine.trim();
     line = line.replaceFirst(RegExp(r'^(?:[\-\•\*\–\—\·]|\d+[\.\)])\s+'), '').trim();
 
@@ -224,6 +360,7 @@ abstract final class IngredientParser {
           amount: parsedRight.amount,
           unit: parsedRight.unit,
           note: note,
+          section: normalizedSection,
         );
       }
     }
@@ -237,6 +374,7 @@ abstract final class IngredientParser {
         amount: leading.amount,
         unit: leading.unit,
         note: note,
+        section: normalizedSection,
       );
     }
 
@@ -253,6 +391,7 @@ abstract final class IngredientParser {
         amount: 0,
         unit: 'по вкусу',
         note: note,
+        section: normalizedSection,
       );
     }
 
@@ -262,6 +401,7 @@ abstract final class IngredientParser {
       amount: 0,
       unit: 'по вкусу',
       note: note,
+      section: normalizedSection,
     );
   }
 
@@ -270,7 +410,10 @@ abstract final class IngredientParser {
     String name,
     String measure, {
     String? id,
+    String? section,
   }) {
+    final normalizedSection =
+        (section != null && section.trim().isNotEmpty) ? section.trim() : null;
     final cleanedName = _cleanName(name);
     var cleanedMeasure = measure.trim();
     for (final entry in _unicodeFractions.entries) {
@@ -283,6 +426,7 @@ abstract final class IngredientParser {
         name: cleanedName,
         amount: parsed.amount,
         unit: parsed.unit,
+        section: normalizedSection,
       );
     }
     return Ingredient(
@@ -290,6 +434,7 @@ abstract final class IngredientParser {
       name: cleanedName,
       amount: 0,
       unit: cleanedMeasure.isEmpty ? 'по вкусу' : cleanedMeasure,
+      section: normalizedSection,
     );
   }
 
@@ -397,7 +542,7 @@ abstract final class IngredientParser {
   static String _cleanName(String raw) {
     var cleaned = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
     cleaned = cleaned.replaceAll(RegExp(r'^[,;:\-\—\–]+\s*'), '');
-    cleaned = cleaned.replaceAll(RegExp(r'\s*[,;:\-\—\–]+$'), '');
+    cleaned = cleaned.replaceAll(RegExp(r'\s*[,;:\-\—\–\.]+$'), '');
     if (cleaned.isEmpty) return 'Ингредиент';
     return cleaned[0].toUpperCase() + cleaned.substring(1);
   }

@@ -25,7 +25,7 @@ class RecipePreviewScreen extends StatefulWidget {
   const RecipePreviewScreen({
     super.key,
     required this.item,
-    this.translateToRussian = true,
+    this.translateToRussian = false,
     this.chefCard,
   });
 
@@ -82,21 +82,30 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
       _error = null;
     });
 
-    final provider = context.read<AppProvider>();
-    final result = await provider.searchService.resolveFullRecipe(
-      widget.item,
-      settings: provider.settings,
-      importer: provider.importerService,
-      aiService: provider.aiService,
-      translateToRussian: widget.translateToRussian,
-    );
+    try {
+      final provider = context.read<AppProvider>();
+      final result = await provider.searchService.resolveFullRecipe(
+        widget.item,
+        settings: provider.settings,
+        importer: provider.importerService,
+        aiService: provider.aiService,
+        translateToTargetLanguage: widget.translateToRussian,
+        targetLocale: provider.settings.localeCode,
+      );
 
-    if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-      _recipe = result.recipe;
-      _error = result.error;
-    });
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _recipe = result.recipe;
+        _error = result.error;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.toString();
+      });
+    }
   }
 
   Future<void> _translatePreview(AppProvider provider, AppStrings s) async {
@@ -707,80 +716,124 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
           )
         else
           Card(
+            clipBehavior: Clip.antiAlias,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                children: [
-                  for (var i = 0; i < recipe.ingredients.length; i++) ...[
-                    Builder(
-                      builder: (context) {
-                        final ing = recipe.ingredients[i];
-                        final converted = UnitConverterService.convertIngredient(
-                          ingredient: ing,
-                          scaledAmount: ing.amount,
-                          targetSystem: activeUnitSystem,
-                          localeCode: s.localeCode,
-                          nutritionService: provider.nutritionService,
+              child: Builder(
+                builder: (context) {
+                  final ingRows = <Widget>[];
+                  String? prevIngSection;
+                  for (var i = 0; i < recipe.ingredients.length; i++) {
+                    final ing = recipe.ingredients[i];
+                    final rawSec = ing.section?.trim();
+                    final sec =
+                        (rawSec == null || rawSec.isEmpty) ? null : rawSec;
+                    if (sec != null && sec != prevIngSection) {
+                      if (ingRows.isNotEmpty) {
+                        ingRows.add(
+                          Divider(
+                            height: 1,
+                            color: cs.outlineVariant.withValues(alpha: 0.45),
+                          ),
                         );
-                        final qtyLabel = [
-                          if (converted.displayAmount.isNotEmpty)
-                            converted.displayAmount,
-                          if (converted.unit.trim().isNotEmpty)
-                            converted.unit.trim(),
-                        ].join(' ');
-                        return Padding(
+                      }
+                      ingRows.add(
+                        Container(
+                          width: double.infinity,
+                          color: cs.surfaceContainerHighest.withValues(
+                            alpha: 0.5,
+                          ),
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 9,
+                            vertical: 6,
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: cs.primary,
-                                    shape: BoxShape.circle,
-                                  ),
+                          child: Text(
+                            sec,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(
+                                  color: cs.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                        ),
+                      );
+                    } else if (i > 0) {
+                      ingRows.add(
+                        Divider(
+                          height: 1,
+                          indent: 14,
+                          endIndent: 14,
+                          color: cs.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                      );
+                    }
+                    prevIngSection = sec;
+
+                    final converted = UnitConverterService.convertIngredient(
+                      ingredient: ing,
+                      scaledAmount: ing.amount,
+                      targetSystem: activeUnitSystem,
+                      localeCode: s.localeCode,
+                      nutritionService: provider.nutritionService,
+                    );
+                    final qtyLabel = [
+                      if (converted.displayAmount.isNotEmpty)
+                        converted.displayAmount,
+                      if (converted.unit.trim().isNotEmpty)
+                        converted.unit.trim(),
+                    ].join(' ');
+                    ingRows.add(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 9,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: cs.primary,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                ing.name,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ),
+                            if (qtyLabel.isNotEmpty) ...[
                               const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  ing.name,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
+                              Text(
+                                qtyLabel,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.primary,
+                                    ),
                               ),
-                              if (qtyLabel.isNotEmpty) ...[
-                                const SizedBox(width: 10),
-                                Text(
-                                  qtyLabel,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: cs.primary,
-                                      ),
-                                ),
-                              ],
                             ],
-                          ),
-                        );
-                      },
-                    ),
-                    if (i < recipe.ingredients.length - 1)
-                      Divider(
-                        height: 1,
-                        indent: 14,
-                        endIndent: 14,
-                        color: cs.outlineVariant.withValues(alpha: 0.45),
+                          ],
+                        ),
                       ),
-                  ],
-                ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: ingRows,
+                  );
+                },
               ),
             ),
           ),
@@ -813,74 +866,105 @@ class _RecipePreviewScreenState extends State<RecipePreviewScreen> {
             ),
           )
         else
-          for (var i = 0; i < recipe.steps.length; i++)
-            Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: cs.primaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+          Builder(
+            builder: (context) {
+              final stepCards = <Widget>[];
+              String? prevStepSection;
+              for (var i = 0; i < recipe.steps.length; i++) {
+                final step = recipe.steps[i];
+                final rawSec = step.section?.trim();
+                final sec = (rawSec == null || rawSec.isEmpty) ? null : rawSec;
+                if (sec != null && sec != prevStepSection) {
+                  stepCards.add(
+                    Padding(
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : 4, bottom: 6),
                       child: Text(
-                        '${i + 1}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: cs.onPrimaryContainer,
-                        ),
+                        sec,
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                              color: cs.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
+                  );
+                }
+                prevStepSection = sec;
+                stepCards.add(
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            UnitConverterService.convertStepTemperatures(
-                              recipe.steps[i].instruction,
-                              activeUnitSystem,
+                          Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: cs.primaryContainer,
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            style: Theme.of(context).textTheme.bodyMedium,
+                            child: Text(
+                              '${i + 1}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: cs.onPrimaryContainer,
+                              ),
+                            ),
                           ),
-                          if (recipe.steps[i].timerSeconds != null &&
-                              recipe.steps[i].timerSeconds! > 0) ...[
-                            const SizedBox(height: 6),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(
-                                  Icons.timer_outlined,
-                                  size: 14,
-                                  color: cs.secondary,
-                                ),
-                                const SizedBox(width: 4),
                                 Text(
-                                  ChefFormatters.formatDurationMinutes(
-                                    (recipe.steps[i].timerSeconds! / 60).ceil(),
-                                    localeCode: s.localeCode,
+                                  UnitConverterService.convertStepTemperatures(
+                                    step.instruction,
+                                    activeUnitSystem,
                                   ),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelSmall
-                                      ?.copyWith(color: cs.secondary),
+                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
+                                if (step.timerSeconds != null &&
+                                    step.timerSeconds! > 0) ...[
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.timer_outlined,
+                                        size: 14,
+                                        color: cs.secondary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        ChefFormatters.formatDurationMinutes(
+                                          (step.timerSeconds! / 60).ceil(),
+                                          localeCode: s.localeCode,
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(color: cs.secondary),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ],
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: stepCards,
+              );
+            },
+          ),
 
         if (sourceUrl != null && sourceUrl.startsWith('http')) ...[
           const SizedBox(height: 8),

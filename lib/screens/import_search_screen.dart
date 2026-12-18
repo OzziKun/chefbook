@@ -11,6 +11,7 @@ import '../services/recipe_importer_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/recipe_cover.dart';
+import '../widgets/voice_dictation_sheet.dart';
 import 'recipe_detail_screen.dart';
 import 'recipe_editor_screen.dart';
 import 'recipe_preview_screen.dart';
@@ -40,7 +41,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
 
   // Вкладка 1: URL
   final _urlCtrl = TextEditingController();
-  bool _translateToRu = true;
+  bool _autoTranslate = false;
   bool _isImportingUrl = false;
   List<String> _urlProgress = [];
   RecipeImportResult? _urlResult;
@@ -64,7 +65,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 2),
     );
-    _translateToRu = context.read<AppProvider>().settings.autoTranslateImports;
+    _autoTranslate = context.read<AppProvider>().settings.autoTranslateImports;
     _searchResults = CuratedSearchCatalog.searchLocalCurated('');
 
     if (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty) {
@@ -187,8 +188,8 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                     ? 'No AI key set — free parser preserves original language'
                     : 'AI-ключ не задан — бесплатный парсер сохранит язык оригинала'),
           ),
-          value: _translateToRu,
-          onChanged: (v) => setState(() => _translateToRu = v),
+          value: _autoTranslate,
+          onChanged: (v) => setState(() => _autoTranslate = v),
         ),
         const SizedBox(height: 10),
         SizedBox(
@@ -286,22 +287,36 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
       _urlResult = null;
     });
 
-    final result = await provider.importerService.importFromUrl(
-      url: url,
-      settings: provider.settings,
-      translateToRussian: _translateToRu,
-      onProgress: (step) {
-        if (mounted) {
-          setState(() => _urlProgress = [..._urlProgress, step]);
-        }
-      },
-    );
+    try {
+      final result = await provider.importerService.importFromUrl(
+        url: url,
+        settings: provider.settings,
+        translateToTargetLanguage: _autoTranslate,
+        targetLocale: provider.settings.localeCode,
+        onProgress: (step) {
+          if (mounted) {
+            setState(() => _urlProgress = [..._urlProgress, step]);
+          }
+        },
+      );
 
-    if (!mounted) return;
-    setState(() {
-      _isImportingUrl = false;
-      _urlResult = result;
-    });
+      if (!mounted) return;
+      setState(() {
+        _isImportingUrl = false;
+        _urlResult = result;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isImportingUrl = false;
+        _urlResult = RecipeImportResult(
+          progressSteps: _urlProgress,
+          error: s.isEn
+              ? 'Failed to extract recipe: $e'
+              : 'Не удалось извлечь рецепт: $e',
+        );
+      });
+    }
   }
 
   // ==================== ВКЛАДКА 2: ИЗ ТЕКСТА ====================
@@ -310,9 +325,37 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          s.pasteTextHeading,
-          style: Theme.of(context).textTheme.titleMedium,
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                s.pasteTextHeading,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () async {
+                final dictated = await VoiceDictationSheet.showForText(context);
+                if (!mounted ||
+                    dictated == null ||
+                    dictated.trim().isEmpty) {
+                  return;
+                }
+                final existing = _rawTextCtrl.text.trim();
+                setState(() {
+                  _rawTextCtrl.text = existing.isEmpty
+                      ? dictated.trim()
+                      : '$existing\n${dictated.trim()}';
+                });
+              },
+              icon: const Icon(Icons.mic_rounded, size: 18),
+              label: Text(s.dictateWithVoiceBtn),
+            ),
+          ],
         ),
         const SizedBox(height: 6),
         Text(
@@ -348,6 +391,21 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
             label: Text(s.parseIntoCardBtn),
           ),
         ),
+        if (_textResult?.error != null) ...[
+          const SizedBox(height: 14),
+          Card(
+            color: Theme.of(context).colorScheme.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                _textResult!.error!,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onErrorContainer,
+                ),
+              ),
+            ),
+          ),
+        ],
         if (_textResult?.recipe != null) ...[
           const SizedBox(height: 16),
           _buildDraftPreviewCard(context, provider, _textResult!, s),
@@ -361,16 +419,25 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
       _isParsingText = true;
       _textResult = null;
     });
-    final res = await provider.importerService.importFromRawText(
-      rawText: _rawTextCtrl.text,
-      settings: provider.settings,
-      translateToRussian: _translateToRu,
-    );
-    if (!mounted) return;
-    setState(() {
-      _isParsingText = false;
-      _textResult = res;
-    });
+    try {
+      final res = await provider.importerService.importFromRawText(
+        rawText: _rawTextCtrl.text,
+        settings: provider.settings,
+        translateToTargetLanguage: _autoTranslate,
+        targetLocale: provider.settings.localeCode,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isParsingText = false;
+        _textResult = res;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isParsingText = false;
+        _textResult = RecipeImportResult(error: '$e');
+      });
+    }
   }
 
   // ==================== ВКЛАДКА 3: ПОИСК В ИНТЕРНЕТЕ ====================
@@ -420,13 +487,18 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                       ? null
                       : () async {
                           setState(() => _isSearching = true);
-                          final random = await provider.searchService
-                              .fetchRandomInspiration();
-                          if (!mounted) return;
-                          setState(() {
-                            _isSearching = false;
-                            if (random != null) _searchResults = [random];
-                          });
+                          try {
+                            final random = await provider.searchService
+                                .fetchRandomInspiration();
+                            if (!mounted) return;
+                            setState(() {
+                              _isSearching = false;
+                              if (random != null) _searchResults = [random];
+                            });
+                          } catch (_) {
+                            if (!mounted) return;
+                            setState(() => _isSearching = false);
+                          }
                         },
                 ),
               ),
@@ -475,7 +547,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                     MaterialPageRoute<void>(
                       builder: (_) => RecipePreviewScreen(
                         item: item,
-                        translateToRussian: _translateToRu,
+                        translateToRussian: _autoTranslate,
                       ),
                     ),
                   );
@@ -550,7 +622,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                                       MaterialPageRoute<void>(
                                         builder: (_) => RecipePreviewScreen(
                                           item: item,
-                                          translateToRussian: _translateToRu,
+                                          translateToRussian: _autoTranslate,
                                         ),
                                       ),
                                     );
@@ -590,7 +662,8 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                                   label: Text(
                                     item.sourceName == 'TheMealDB' &&
                                             provider.settings.hasAiKey &&
-                                            _translateToRu
+                                            _autoTranslate &&
+                                            s.localeCode != 'en'
                                         ? s.translateAndImportBtn
                                         : s.importBtn,
                                   ),
@@ -645,15 +718,20 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
 
   Future<void> _runWebSearch(AppProvider provider, String query) async {
     setState(() => _isSearching = true);
-    final res = await provider.searchService.searchRecipes(
-      query,
-      searchProxyUrl: provider.settings.searchProxyUrl,
-    );
-    if (!mounted) return;
-    setState(() {
-      _isSearching = false;
-      _searchResults = res;
-    });
+    try {
+      final res = await provider.searchService.searchRecipes(
+        query,
+        searchProxyUrl: provider.settings.searchProxyUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isSearching = false;
+        _searchResults = res;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSearching = false);
+    }
   }
 
   Future<void> _importSearchResult(
@@ -664,45 +742,54 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
   ) async {
     setState(() => _importingResultId = item.id);
 
-    final resolved = await provider.searchService.resolveFullRecipe(
-      item,
-      settings: provider.settings,
-      importer: provider.importerService,
-      aiService: provider.aiService,
-      translateToRussian: _translateToRu,
-    );
-    if (!context.mounted) return;
-    if (resolved.recipe == null) {
+    try {
+      final resolved = await provider.searchService.resolveFullRecipe(
+        item,
+        settings: provider.settings,
+        importer: provider.importerService,
+        aiService: provider.aiService,
+        translateToTargetLanguage: _autoTranslate,
+        targetLocale: provider.settings.localeCode,
+      );
+      if (!context.mounted) return;
+      if (resolved.recipe == null) {
+        setState(() => _importingResultId = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(resolved.error ?? s.previewLoadErrorTitle)),
+        );
+        return;
+      }
+
+      final finalRecipe = resolved.recipe!;
+      await provider.saveRecipe(finalRecipe);
+      if (!context.mounted) return;
+      setState(() => _importingResultId = null);
+
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text(s.importedSnack(finalRecipe.title)),
+          action: SnackBarAction(
+            label: s.open,
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => RecipeDetailScreen(recipeId: finalRecipe.id),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
       setState(() => _importingResultId = null);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(resolved.error ?? s.previewLoadErrorTitle)),
+        SnackBar(content: Text('${s.previewLoadErrorTitle}: $e')),
       );
-      return;
     }
-
-    final finalRecipe = resolved.recipe!;
-    await provider.saveRecipe(finalRecipe);
-    if (!context.mounted) return;
-    setState(() => _importingResultId = null);
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        persist: false,
-        duration: const Duration(seconds: 4),
-        content: Text(s.importedSnack(finalRecipe.title)),
-        action: SnackBarAction(
-          label: s.open,
-          onPressed: () {
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => RecipeDetailScreen(recipeId: finalRecipe.id),
-              ),
-            );
-          },
-        ),
-      ),
-    );
   }
 
   Widget _buildDraftPreviewCard(
@@ -714,6 +801,13 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
     final recipe = result.recipe!;
     final nutrition = provider.getRecipeNutrition(recipe);
     final cs = Theme.of(context).colorScheme;
+    final sections = <String>[];
+    for (final ing in recipe.ingredients) {
+      final sec = ing.section?.trim();
+      if (sec != null && sec.isNotEmpty && !sections.contains(sec)) {
+        sections.add(sec);
+      }
+    }
 
     return Card(
       child: Padding(
@@ -750,12 +844,47 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                         '${nutrition.perServing.calories > 0 ? ' · ~${nutrition.perServing.calories.round()} ${s.kcalUnit}' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
-                      if (result.translatedToRussian)
+                      if (sections.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final sec in sections)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cs.secondaryContainer
+                                      .withValues(alpha: 0.7),
+                                  borderRadius: BorderRadius.circular(
+                                    ChefTokens.radiusPill,
+                                  ),
+                                ),
+                                child: Text(
+                                  sec,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (result.isTranslated)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            s.isEn
-                                ? '✓ Translated via AI'
+                            (result.translatedToLocale ??
+                                        (result.translatedToRussian
+                                            ? 'ru'
+                                            : s.localeCode)) ==
+                                    'en'
+                                ? '✓ Translated to English via AI'
                                 : '✓ Переведено на русский через AI',
                             style: TextStyle(fontSize: 12, color: cs.secondary),
                           ),

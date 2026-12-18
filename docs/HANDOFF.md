@@ -3,18 +3,18 @@
 > Compact source of truth for starting a fresh chat with minimal token usage. Keep under 120 lines. Never store secrets here.
 
 ## Current Release
-- **Version:** `v1.4.1` (build `10`), branch `main`
-- **Android APK (signed arm64):** `ChefBook-v1.4.1-arm64.apk` (`23.0 MB` / `22 982 923` bytes)
-  - Drive File ID: `1jpiCYFJo6P4FwvVuY8sH3dqVhtKA07vZ`
+- **Version:** `v1.4.2` (build `11`), branch `main`
+- **Android APK (signed arm64):** `ChefBook-v1.4.2-arm64.apk` (`23.4 MB` / `23 441 223` bytes)
+  - Drive File ID: `1M-gcuFdGCh5Cp5k2TLZRseFYvFxNjIZi`
   - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
 - **Web PWA & `/start/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form)
-- **Tests:** `flutter analyze` (0 issues), `flutter test` (90/90 passing)
-- **Shipped in `v1.4.1`:**
-  - Chef Label cover picker fixed (`isScrollControlled` + 12 icon-only tiles in 2 compact rows + Apply button).
-  - Mobile `.chefcard` / `.chefbook` share preserves exact filename & extension (temp file + `fileNameOverrides` + `application/octet-stream`).
-  - Web & iPhone PWA Google Drive sync: built-in Web Client ID + direct OAuth 2.0 Redirect flow + `oauth2/v3/userinfo` (no popups, no People API).
-  - English-first defaults (`AppSettings`, `web/index.html`, `web/manifest.json`, `/start/` OG meta) with OS auto-detection (`ru` -> RU, `tr` -> TR on `/start/`, others -> EN).
-  - Side Drawer `Report a bug / Idea` item opening `/start/?v=v1.4.1&p=<platform>#feedback`.
+- **Tests:** `flutter analyze` (0 issues), `flutter test` (108/108 passing)
+- **Shipped in `v1.4.2`:**
+  - Dual-mode voice dictation for recipes & notes: `Free` on-device STT + RU/EN culinary normalizer (default) and `AI Pro` audio-to-recipe (Gemini `inlineData` / OpenAI Whisper).
+  - Settings Voice card: Free/AI Pro toggle, inline AI provider/key/model controls synchronized with BYOK, and **Test Pro mode** button (`testVoiceProConnection`).
+  - Multi-section recipes (`section` on `Ingredient` & `RecipeStep`) across import, editor, viewer, shopping list & sharing, plus 1-tap **Extract to Prep**.
+  - Fixed Android/iOS URL import isolate hang, upgraded article-style HTML parsing (`ysia.ru`), and prioritized `EXTRA_TEXT` URLs in `ACTION_SEND`.
+  - Auto-translate on import defaults OFF (preserves source language & units) with bilingual RU ↔ EN toggle.
 
 ## Stable IDs & Constants
 - **GitHub:** `OzziKun/chefbook` (push via feature branch + PR; direct push to `main` is blocked by proxy)
@@ -32,6 +32,7 @@
 - *(Empty — collect feedback from testers and `Feedback` sheet tab before starting next release.)*
 
 ## Long-Term Roadmap (Future Versions & ChefBook Pro)
+- **ChefBook Pro Paywall Split (v2.0+):** Move **ALL AI features** into the paid **ChefBook Pro** tier — including AI Voice Recognition & Smart Structuring (keeping device STT + local parsing Free), AI URL/text import fallback, AI auto-translation, AI nutrition estimation, AI receipt/invoice OCR, and AI dish photos. Keep open for APK BYOK testing in `v1.4.2` until `v2.0`.
 - **Desktop / Web "Chef Expert" Mode:** Left resizable tree (`Books` -> `Dishes` & `Preps`), right dense TTK table (`Gross / Loss % / Net`) + bottom tabs (`Steps`, `Photo/Notes`, `TTK Print`), toggleable with card view on wide screens.
 - **TTK Print / PDF Export:** Clean A4 kitchen station sheet.
 - **Costing / Foodcost via Receipt & Invoice Photo:** Snap photo of supplier invoice or store receipt -> AI parses items, units, prices -> auto-updates ingredient prices and recalculates prep/dish cost.

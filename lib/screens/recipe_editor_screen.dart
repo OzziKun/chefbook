@@ -477,12 +477,26 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
 
                 Row(
                   children: [
-                    Text(
-                      s.ingredientsHeader(_ingredients.length),
-                      style: Theme.of(context).textTheme.titleMedium,
+                    Expanded(
+                      child: Text(
+                        s.ingredientsHeader(_ingredients.length),
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
-                    const Spacer(),
                     TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () => _promptAddSection(s),
+                      icon: const Icon(Icons.segment_rounded, size: 17),
+                      label: Text(s.addSectionBtn),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
                       onPressed: () => _openSubRecipePicker(provider, s),
                       icon: Icon(Icons.layers_rounded,
                           size: 17, color: sem.prepBadge),
@@ -499,15 +513,19 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
 
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: () => setState(
-                    () => _ingredients.add(
+                  onPressed: () => setState(() {
+                    final lastSection = _ingredients.isNotEmpty
+                        ? _ingredients.last.sectionCtrl.text.trim()
+                        : '';
+                    _ingredients.add(
                       _EditableIngredient.empty(
                         defaultUnit: UnitConverterService.defaultUnitForLocale(
                           s.localeCode,
                         ),
+                        section: lastSection.isEmpty ? null : lastSection,
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                   icon: const Icon(Icons.add_rounded),
                   label: Text(s.addIngredientBtn),
                 ),
@@ -622,6 +640,14 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
         item.subRecipeId == null && item.nameCtrl.text.trim().isNotEmpty
             ? provider.nutritionService.findEntry(item.nameCtrl.text)
             : null;
+    final existingSections = <String>[];
+    for (final ing in _ingredients) {
+      final sec = ing.sectionCtrl.text.trim();
+      if (sec.isNotEmpty && !existingSections.contains(sec)) {
+        existingSections.add(sec);
+      }
+    }
+    final hasAnySections = existingSections.isNotEmpty;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -637,6 +663,42 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (hasAnySections) ...[
+              TextFormField(
+                controller: item.sectionCtrl,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: s.sectionFieldLabel,
+                  prefixIcon: const Icon(Icons.segment_rounded, size: 17),
+                  suffixIcon: item.sectionCtrl.text.trim().isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          onPressed: () =>
+                              setState(() => item.sectionCtrl.clear()),
+                        )
+                      : null,
+                ),
+              ),
+              if (item.sectionCtrl.text.trim().isEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final sec in existingSections)
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(sec, style: const TextStyle(fontSize: 11.5)),
+                        onPressed: () => setState(() {
+                          item.sectionCtrl.text = sec;
+                        }),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 if (item.subRecipeId != null)
@@ -1375,6 +1437,28 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
     );
   }
 
+  Future<void> _promptAddSection(AppStrings s) async {
+    final sectionName = await showDialog<String>(
+      context: context,
+      builder: (_) => _SectionNameDialog(strings: s),
+    );
+    if (sectionName == null || sectionName.isEmpty || !mounted) return;
+    setState(() {
+      if (_ingredients.isNotEmpty &&
+          _ingredients.last.nameCtrl.text.trim().isEmpty &&
+          _ingredients.last.sectionCtrl.text.trim().isEmpty) {
+        _ingredients.last.sectionCtrl.text = sectionName;
+      } else {
+        _ingredients.add(
+          _EditableIngredient.empty(
+            defaultUnit: UnitConverterService.defaultUnitForLocale(s.localeCode),
+            section: sectionName,
+          ),
+        );
+      }
+    });
+  }
+
   Future<void> _save(AppProvider provider) async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -1393,6 +1477,9 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
               note: e.noteCtrl.text.trim().isEmpty
                   ? null
                   : e.noteCtrl.text.trim(),
+              section: e.sectionCtrl.text.trim().isEmpty
+                  ? null
+                  : e.sectionCtrl.text.trim(),
               coldLossPercent: (double.tryParse(
                         e.coldLossCtrl.text.trim().replaceAll(',', '.'),
                       ) ??
@@ -1420,6 +1507,7 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
           instruction: text,
           timerSeconds: totalSec > 0 ? totalSec : null,
           tip: s.tipCtrl.text.trim().isEmpty ? null : s.tipCtrl.text.trim(),
+          section: s.section,
         ),
       );
     }
@@ -1484,6 +1572,7 @@ class _EditableIngredient {
   final TextEditingController amountCtrl;
   String unit;
   final TextEditingController noteCtrl;
+  final TextEditingController sectionCtrl;
   final TextEditingController coldLossCtrl;
   final TextEditingController hotLossCtrl;
   bool showLosses;
@@ -1495,20 +1584,26 @@ class _EditableIngredient {
     required this.amountCtrl,
     required this.unit,
     required this.noteCtrl,
+    TextEditingController? sectionCtrl,
     TextEditingController? coldLossCtrl,
     TextEditingController? hotLossCtrl,
     this.showLosses = false,
     this.subRecipeId,
-  })  : coldLossCtrl = coldLossCtrl ?? TextEditingController(),
+  })  : sectionCtrl = sectionCtrl ?? TextEditingController(),
+        coldLossCtrl = coldLossCtrl ?? TextEditingController(),
         hotLossCtrl = hotLossCtrl ?? TextEditingController();
 
-  factory _EditableIngredient.empty({String defaultUnit = 'г'}) =>
+  factory _EditableIngredient.empty({
+    String defaultUnit = 'г',
+    String? section,
+  }) =>
       _EditableIngredient(
         id: _uuid.v4(),
         nameCtrl: TextEditingController(),
         amountCtrl: TextEditingController(),
         unit: defaultUnit,
         noteCtrl: TextEditingController(),
+        sectionCtrl: TextEditingController(text: section ?? ''),
       );
 
   factory _EditableIngredient.fromModel(Ingredient m) => _EditableIngredient(
@@ -1519,6 +1614,7 @@ class _EditableIngredient {
         ),
         unit: m.unit,
         noteCtrl: TextEditingController(text: m.note ?? ''),
+        sectionCtrl: TextEditingController(text: m.section ?? ''),
         coldLossCtrl: TextEditingController(
           text: m.coldLossPercent != 0
               ? ChefFormatters.formatNumber(m.coldLossPercent)
@@ -1537,6 +1633,7 @@ class _EditableIngredient {
     nameCtrl.dispose();
     amountCtrl.dispose();
     noteCtrl.dispose();
+    sectionCtrl.dispose();
     coldLossCtrl.dispose();
     hotLossCtrl.dispose();
   }
@@ -1549,6 +1646,7 @@ class _EditableStep {
   final TextEditingController timerMinCtrl;
   final TextEditingController timerSecCtrl;
   final TextEditingController tipCtrl;
+  final String? section;
 
   _EditableStep({
     required this.id,
@@ -1556,6 +1654,7 @@ class _EditableStep {
     required this.timerMinCtrl,
     required this.timerSecCtrl,
     required this.tipCtrl,
+    this.section,
   });
 
   factory _EditableStep.empty() => _EditableStep(
@@ -1575,6 +1674,7 @@ class _EditableStep {
       timerSecCtrl:
           TextEditingController(text: (sec % 60) > 0 ? '${sec % 60}' : ''),
       tipCtrl: TextEditingController(text: s.tip ?? ''),
+      section: s.section,
     );
   }
 
@@ -1583,5 +1683,47 @@ class _EditableStep {
     timerMinCtrl.dispose();
     timerSecCtrl.dispose();
     tipCtrl.dispose();
+  }
+}
+
+class _SectionNameDialog extends StatefulWidget {
+  final AppStrings strings;
+
+  const _SectionNameDialog({required this.strings});
+
+  @override
+  State<_SectionNameDialog> createState() => _SectionNameDialogState();
+}
+
+class _SectionNameDialogState extends State<_SectionNameDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    return AlertDialog(
+      title: Text(s.addSectionBtn),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(labelText: s.sectionFieldLabel),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: Text(s.add),
+        ),
+      ],
+    );
   }
 }

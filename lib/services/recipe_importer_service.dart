@@ -15,6 +15,7 @@ import '../utils/cp1251_decoder.dart';
 import '../utils/isolate_runner.dart';
 import 'ai_service.dart';
 import 'ingredient_parser.dart';
+import 'unit_converter_service.dart';
 
 /// Результат работы пайплайна импорта (с прозрачным логом шагов для UI)
 class RecipeImportResult {
@@ -22,6 +23,7 @@ class RecipeImportResult {
   final List<String> progressSteps;
   final bool usedAiFallback;
   final bool translatedToRussian;
+  final String? translatedToLocale;
   final bool needsAiKeyForTranslation;
   final String? error;
 
@@ -30,18 +32,20 @@ class RecipeImportResult {
     this.progressSteps = const [],
     this.usedAiFallback = false,
     this.translatedToRussian = false,
+    this.translatedToLocale,
     this.needsAiKeyForTranslation = false,
     this.error,
   });
 
   bool get isSuccess => recipe != null && error == null;
+  bool get isTranslated => translatedToRussian || translatedToLocale != null;
 }
 
 /// Двухуровневый сервис импорта рецептов:
 /// Tier 1 (бесплатно): Schema.org JSON-LD (@graph, HowToSection) ->
 ///   Targeted RU/EN site parsers (eda.ru, povarenok.ru, russianfood.com, gastronom.ru,
 ///   allrecipes.com, bbcgoodfood.com, seriouseats.com) -> Microdata -> OpenGraph/HTML
-/// Tier 2 (AI fallback): Gemini / OpenAI для нестандартных сайтов, текста и перевода на русский
+/// Tier 2 (AI fallback): Gemini / OpenAI для нестандартных сайтов, текста и перевода
 class RecipeImporterService {
   final http.Client _client;
   final AiService _aiService;
@@ -53,11 +57,36 @@ class RecipeImporterService {
   })  : _client = client ?? http.Client(),
         _aiService = aiService ?? AiService(client: client);
 
+  /// Безопасный запуск парсинга HTML в отдельном изоляте без захвата `this` или коллбэков UI.
+  static Future<({Recipe? recipe, String? method})> _parseHtmlOffMainThread(
+    String htmlContent,
+    String? sourceUrl,
+  ) async {
+    try {
+      return await runOffMainThread(
+        () => parseHtmlToRecipeStatic(htmlContent, sourceUrl: sourceUrl),
+      );
+    } catch (_) {
+      return parseHtmlToRecipeStatic(htmlContent, sourceUrl: sourceUrl);
+    }
+  }
+
+  /// Безопасное извлечение чистого текста из HTML в отдельном изоляте без захвата `this`.
+  static Future<String> _stripHtmlOffMainThread(String htmlContent) async {
+    try {
+      return await runOffMainThread(() => _stripHtmlToCleanText(htmlContent));
+    } catch (_) {
+      return _stripHtmlToCleanText(htmlContent);
+    }
+  }
+
   /// Главный метод импорта по URL
   Future<RecipeImportResult> importFromUrl({
     required String url,
     required AppSettings settings,
-    bool translateToRussian = true,
+    bool translateToRussian = false,
+    bool? translateToTargetLanguage,
+    String? targetLocale,
     void Function(String step)? onProgress,
   }) async {
     final stepsLog = <String>[];
@@ -66,109 +95,138 @@ class RecipeImporterService {
       onProgress?.call(s);
     }
 
-    final normalizedUrl = _normalizeUrl(url);
-    if (normalizedUrl == null) {
-      return RecipeImportResult(
-        progressSteps: stepsLog,
-        error: 'Некорректная ссылка. Укажите URL, начинающийся с https://',
-      );
-    }
+    final shouldTranslate = translateToTargetLanguage ?? translateToRussian;
+    final effectiveLocale = shouldTranslate
+        ? AppSettings.normalizeLocaleCode(
+            targetLocale ??
+                (translateToTargetLanguage != null
+                    ? settings.localeCode
+                    : 'ru'),
+          )
+        : null;
 
-    log('Загрузка страницы...');
-    final htmlContent = await fetchHtml(
-      normalizedUrl,
-      searchProxyUrl: settings.searchProxyUrl,
-    );
-    if (htmlContent == null || htmlContent.trim().isEmpty) {
-      return RecipeImportResult(
-        progressSteps: stepsLog,
-        error:
-            'Не удалось загрузить страницу (возможна защита от ботов или CORS). Попробуйте скопировать текст рецепта во вкладке «Из текста».',
-      );
-    }
-    log('Страница успешно загружена');
-
-    // Tier 1: Бесплатный локальный парсер в отдельном Isolate (на Android/iOS) для 60-120 FPS
-    final parsed = await runOffMainThread(
-      () => parseHtmlToRecipeStatic(htmlContent, sourceUrl: normalizedUrl),
-    );
-    Recipe? draft = parsed.recipe;
-    if (parsed.method != null) {
-      log('Бесплатный парсер: ${parsed.method}');
-    }
-
-    bool usedAi = false;
-    bool translated = false;
-    bool needsKeyForTranslation = false;
-
-    final isIncomplete =
-        draft == null || draft.ingredients.isEmpty || draft.steps.isEmpty;
-
-    if (isIncomplete) {
-      if (settings.hasAiKey) {
-        log('Подключение AI-парсера (${settings.aiProvider.label})...');
-        final cleanText = await runOffMainThread(
-          () => _stripHtmlToCleanText(htmlContent),
-        );
-        final aiDraft = await _aiService.extractOrTranslateRecipe(
-          rawContent: cleanText,
-          settings: settings,
-          sourceUrl: normalizedUrl,
-          photoUrl: draft?.photoUrl,
-          translateToRussian: translateToRussian,
-        );
-        if (aiDraft != null) {
-          draft = aiDraft.copyWith(isImported: true);
-          usedAi = true;
-          translated = translateToRussian;
-          log('AI успешно извлёк техкарту');
-        }
-      } else {
-        log('Локальный парсер не нашёл полную разметку (AI-ключ не задан)');
-      }
-    } else if (translateToRussian && !_looksRussian(draft)) {
-      if (settings.hasAiKey) {
-        log('Перевод рецепта на русский через ${settings.aiProvider.label}...');
-        final translatedDraft = await _aiService.translateRecipeToRussian(
-          recipe: draft,
-          settings: settings,
-        );
-        if (translatedDraft != null) {
-          draft = translatedDraft.copyWith(isImported: true);
-          usedAi = true;
-          translated = true;
-          log('Перевод на русский выполнен');
-        }
-      } else {
-        needsKeyForTranslation = true;
-        log(
-          'Рецепт на иностранном языке (добавьте AI-ключ в Настройках для автоперевода)',
+    try {
+      final normalizedUrl = _normalizeUrl(url);
+      if (normalizedUrl == null) {
+        return RecipeImportResult(
+          progressSteps: stepsLog,
+          error: 'Некорректная ссылка. Укажите URL, начинающийся с https://',
         );
       }
-    }
 
-    if (draft == null) {
+      log('Загрузка страницы...');
+      final htmlContent = await fetchHtml(
+        normalizedUrl,
+        searchProxyUrl: settings.searchProxyUrl,
+      );
+      if (htmlContent == null || htmlContent.trim().isEmpty) {
+        return RecipeImportResult(
+          progressSteps: stepsLog,
+          error:
+              'Не удалось загрузить страницу (возможна защита от ботов или CORS). Попробуйте скопировать текст рецепта во вкладке «Из текста».',
+        );
+      }
+      log('Страница успешно загружена');
+
+      // Tier 1: Бесплатный локальный парсер в отдельном Isolate (на Android/iOS) для 60-120 FPS
+      final parsed = await _parseHtmlOffMainThread(htmlContent, normalizedUrl);
+      Recipe? draft = parsed.recipe;
+      if (parsed.method != null) {
+        log('Бесплатный парсер: ${parsed.method}');
+      }
+
+      bool usedAi = false;
+      bool translated = false;
+      bool needsKeyForTranslation = false;
+
+      final isIncomplete =
+          draft == null || draft.ingredients.isEmpty || draft.steps.isEmpty;
+
+      if (isIncomplete) {
+        if (settings.hasAiKey) {
+          log('Подключение AI-парсера (${settings.aiProvider.label})...');
+          final cleanText = await _stripHtmlOffMainThread(htmlContent);
+          final aiDraft = await _aiService.extractOrTranslateRecipe(
+            rawContent: cleanText,
+            settings: settings,
+            sourceUrl: normalizedUrl,
+            photoUrl: draft?.photoUrl,
+            translateToRussian: effectiveLocale == 'ru',
+            targetLocale: effectiveLocale,
+          );
+          if (aiDraft != null) {
+            draft = aiDraft.copyWith(isImported: true);
+            usedAi = true;
+            translated = effectiveLocale != null;
+            log('AI успешно извлёк техкарту');
+          }
+        } else {
+          log('Локальный парсер не нашёл полную разметку (AI-ключ не задан)');
+        }
+      } else if (effectiveLocale != null &&
+          UnitConverterService.needsTranslation(draft, effectiveLocale)) {
+        if (settings.hasAiKey) {
+          log(
+            effectiveLocale == 'en'
+                ? 'Translating recipe to English via ${settings.aiProvider.label}...'
+                : 'Перевод рецепта на русский через ${settings.aiProvider.label}...',
+          );
+          final translatedDraft = await _aiService.translateRecipe(
+            recipe: draft,
+            settings: settings,
+            targetLocale: effectiveLocale,
+          );
+          if (translatedDraft != null) {
+            draft = translatedDraft.copyWith(isImported: true);
+            usedAi = true;
+            translated = true;
+            log(
+              effectiveLocale == 'en'
+                  ? 'Translated to English'
+                  : 'Перевод на русский выполнен',
+            );
+          }
+        } else {
+          needsKeyForTranslation = true;
+          log(
+            effectiveLocale == 'en'
+                ? 'Recipe is in another language (add an AI key in Settings for auto-translation)'
+                : 'Рецепт на иностранном языке (добавьте AI-ключ в Настройках для автоперевода)',
+          );
+        }
+      }
+
+      if (draft == null) {
+        return RecipeImportResult(
+          progressSteps: stepsLog,
+          error:
+              'На странице не найдена структура рецепта. Добавьте бесплатный Gemini API ключ в Настройках или вставьте текст рецепта вручную.',
+        );
+      }
+
+      return RecipeImportResult(
+        recipe: draft.copyWith(isImported: true),
+        progressSteps: stepsLog,
+        usedAiFallback: usedAi,
+        translatedToRussian: translated && effectiveLocale == 'ru',
+        translatedToLocale: translated ? effectiveLocale : null,
+        needsAiKeyForTranslation: needsKeyForTranslation,
+      );
+    } catch (e) {
       return RecipeImportResult(
         progressSteps: stepsLog,
-        error:
-            'На странице не найдена структура рецепта. Добавьте бесплатный Gemini API ключ в Настройках или вставьте текст рецепта вручную.',
+        error: 'Ошибка при разборе страницы: $e',
       );
     }
-
-    return RecipeImportResult(
-      recipe: draft.copyWith(isImported: true),
-      progressSteps: stepsLog,
-      usedAiFallback: usedAi,
-      translatedToRussian: translated,
-      needsAiKeyForTranslation: needsKeyForTranslation,
-    );
   }
 
   /// Импорт из произвольного вставленного текста (работает 100% на Android и Web без CORS)
   Future<RecipeImportResult> importFromRawText({
     required String rawText,
     required AppSettings settings,
-    bool translateToRussian = true,
+    bool translateToRussian = false,
+    bool? translateToTargetLanguage,
+    String? targetLocale,
     void Function(String step)? onProgress,
   }) async {
     final stepsLog = <String>[];
@@ -177,37 +235,57 @@ class RecipeImporterService {
       onProgress?.call(s);
     }
 
-    final trimmed = rawText.trim();
-    if (trimmed.isEmpty) {
-      return const RecipeImportResult(error: 'Вставьте текст рецепта');
-    }
+    final shouldTranslate = translateToTargetLanguage ?? translateToRussian;
+    final effectiveLocale = shouldTranslate
+        ? AppSettings.normalizeLocaleCode(
+            targetLocale ??
+                (translateToTargetLanguage != null
+                    ? settings.localeCode
+                    : 'ru'),
+          )
+        : null;
 
-    if (settings.hasAiKey) {
-      log('Разбор текста через ${settings.aiProvider.label}...');
-      final aiRecipe = await _aiService.extractOrTranslateRecipe(
-        rawContent: trimmed,
-        settings: settings,
-        translateToRussian: translateToRussian,
-      );
-      if (aiRecipe != null) {
-        log('AI структурировал ингредиенты и шаги');
-        return RecipeImportResult(
-          recipe: aiRecipe.copyWith(isImported: true),
-          progressSteps: stepsLog,
-          usedAiFallback: true,
-          translatedToRussian: translateToRussian,
-        );
+    try {
+      final trimmed = rawText.trim();
+      if (trimmed.isEmpty) {
+        return const RecipeImportResult(error: 'Вставьте текст рецепта');
       }
-    }
 
-    log('Локальный эвристический разбор текста...');
-    final localRecipe = parsePlainTextToRecipe(trimmed);
-    return RecipeImportResult(
-      recipe: localRecipe,
-      progressSteps: stepsLog,
-      needsAiKeyForTranslation:
-          translateToRussian && !settings.hasAiKey && !_looksRussian(localRecipe),
-    );
+      if (settings.hasAiKey) {
+        log('Разбор текста через ${settings.aiProvider.label}...');
+        final aiRecipe = await _aiService.extractOrTranslateRecipe(
+          rawContent: trimmed,
+          settings: settings,
+          translateToRussian: effectiveLocale == 'ru',
+          targetLocale: effectiveLocale,
+        );
+        if (aiRecipe != null) {
+          log('AI структурировал ингредиенты и шаги');
+          return RecipeImportResult(
+            recipe: aiRecipe.copyWith(isImported: true),
+            progressSteps: stepsLog,
+            usedAiFallback: true,
+            translatedToRussian: effectiveLocale == 'ru',
+            translatedToLocale: effectiveLocale,
+          );
+        }
+      }
+
+      log('Локальный эвристический разбор текста...');
+      final localRecipe = parsePlainTextToRecipe(trimmed);
+      return RecipeImportResult(
+        recipe: localRecipe,
+        progressSteps: stepsLog,
+        needsAiKeyForTranslation: effectiveLocale != null &&
+            !settings.hasAiKey &&
+            UnitConverterService.needsTranslation(localRecipe, effectiveLocale),
+      );
+    } catch (e) {
+      return RecipeImportResult(
+        progressSteps: stepsLog,
+        error: 'Ошибка при разборе текста: $e',
+      );
+    }
   }
 
   /// Кроссплатформенная загрузка HTML (Android/iOS — напрямую, Web — через свой прокси или CORS-фолбэк)
@@ -348,6 +426,21 @@ class RecipeImporterService {
     final steps = <RecipeStep>[];
 
     var mode = 'auto';
+    String? currentIngSection;
+    String? currentStepSection;
+
+    void addParsedIngredientLine(String rawLine) {
+      final parsed = IngredientParser.parseSectionOrItems(rawLine);
+      if (parsed.section != null) {
+        currentIngSection = parsed.section;
+      }
+      for (final item in parsed.items) {
+        ingredients.add(
+          IngredientParser.parseLine(item, section: currentIngSection),
+        );
+      }
+    }
+
     for (var i = 1; i < lines.length; i++) {
       final line = lines[i];
       final lower = line.toLowerCase();
@@ -364,8 +457,14 @@ class RecipeImporterService {
       }
 
       if (mode == 'ingredients') {
-        ingredients.add(IngredientParser.parseLine(line));
+        addParsedIngredientLine(line);
       } else if (mode == 'steps') {
+        if (line.length <= 55 &&
+            line.endsWith(':') &&
+            line.split(RegExp(r'\s+')).length <= 5) {
+          currentStepSection = line.substring(0, line.length - 1).trim();
+          continue;
+        }
         final cleanedStep =
             line.replaceFirst(RegExp(r'^\d+[\.\)]\s*'), '').trim();
         steps.add(
@@ -374,16 +473,34 @@ class RecipeImporterService {
             order: steps.length + 1,
             instruction: cleanedStep,
             timerSeconds: IngredientParser.extractTimerSeconds(cleanedStep),
+            section: currentStepSection,
           ),
         );
       } else {
+        final parsed = IngredientParser.parseSectionOrItems(line);
+        if (parsed.section != null && parsed.items.isEmpty) {
+          currentIngSection = parsed.section;
+          continue;
+        }
+        if ((parsed.section != null && parsed.items.isNotEmpty) ||
+            parsed.items.length >= 2) {
+          if (parsed.section != null) {
+            currentIngSection = parsed.section;
+          }
+          for (final item in parsed.items) {
+            ingredients.add(
+              IngredientParser.parseLine(item, section: currentIngSection),
+            );
+          }
+          continue;
+        }
         final looksLikeIng = line.length < 75 &&
             RegExp(
               r'\d+\s*(г|гр|кг|мл|л|шт|ст\.?л|ч\.?л|tbsp|tsp|cup|oz|g|ml)',
               caseSensitive: false,
             ).hasMatch(line);
         if (looksLikeIng) {
-          ingredients.add(IngredientParser.parseLine(line));
+          addParsedIngredientLine(line);
         } else {
           final cleanedStep =
               line.replaceFirst(RegExp(r'^\d+[\.\)]\s*'), '').trim();
@@ -393,6 +510,7 @@ class RecipeImporterService {
               order: steps.length + 1,
               instruction: cleanedStep,
               timerSeconds: IngredientParser.extractTimerSeconds(cleanedStep),
+              section: currentStepSection,
             ),
           );
         }
@@ -549,12 +667,19 @@ class RecipeImporterService {
     if (title == null || title.isEmpty) return null;
 
     final ingredients = <Ingredient>[];
+    String? currentSection;
     final rows = doc.querySelectorAll('table.ingr tr, .ingr_tr_0, .ingr_tr_1');
     for (final row in rows) {
       final text = _cleanHtmlText(row.text);
       if (text == null || text.isEmpty) continue;
       if (text.toLowerCase().startsWith('продукт')) continue;
-      ingredients.add(IngredientParser.parseLine(text));
+      final parsed = IngredientParser.parseSectionOrItems(text);
+      if (parsed.section != null) {
+        currentSection = parsed.section;
+      }
+      for (final item in parsed.items) {
+        ingredients.add(IngredientParser.parseLine(item, section: currentSection));
+      }
     }
 
     final steps = <RecipeStep>[];
@@ -608,10 +733,19 @@ class RecipeImporterService {
     for (final sel in ingredientSelectors) {
       final nodes = doc.querySelectorAll(sel);
       if (nodes.isEmpty) continue;
+      String? currentSection;
       for (final node in nodes) {
         final line = _cleanHtmlText(node.text);
         if (line != null && line.isNotEmpty) {
-          ingredients.add(IngredientParser.parseLine(line));
+          final parsed = IngredientParser.parseSectionOrItems(line);
+          if (parsed.section != null) {
+            currentSection = parsed.section;
+          }
+          for (final item in parsed.items) {
+            ingredients.add(
+              IngredientParser.parseLine(item, section: currentSection),
+            );
+          }
         }
       }
       if (ingredients.isNotEmpty) break;
@@ -759,10 +893,19 @@ class RecipeImporterService {
     final rawIngredients = data['recipeIngredient'];
     final ingredients = <Ingredient>[];
     if (rawIngredients is List) {
+      String? currentSection;
       for (final item in rawIngredients) {
         final line = _cleanHtmlText(item?.toString() ?? '');
         if (line != null && line.isNotEmpty) {
-          ingredients.add(IngredientParser.parseLine(line));
+          final parsed = IngredientParser.parseSectionOrItems(line);
+          if (parsed.section != null) {
+            currentSection = parsed.section;
+          }
+          for (final entry in parsed.items) {
+            ingredients.add(
+              IngredientParser.parseLine(entry, section: currentSection),
+            );
+          }
         }
       }
     }
@@ -790,9 +933,9 @@ class RecipeImporterService {
   }
 
   static List<RecipeStep> _extractInstructions(dynamic raw) {
-    final texts = <String>[];
+    final entries = <({String text, String? section})>[];
 
-    void collect(dynamic node) {
+    void collect(dynamic node, {String? section}) {
       if (node == null) return;
       if (node is String) {
         final cleaned = _cleanHtmlText(node);
@@ -801,23 +944,29 @@ class RecipeImporterService {
               .split(RegExp(r'\r?\n+'))
               .map((s) => s.trim())
               .where((s) => s.length > 3);
-          texts.addAll(split);
+          for (final s in split) {
+            entries.add((text: s, section: section));
+          }
         }
       } else if (node is List) {
         for (final item in node) {
-          collect(item);
+          collect(item, section: section);
         }
       } else if (node is Map) {
         final map = Map<String, dynamic>.from(node);
         final type = map['@type']?.toString().toLowerCase() ?? '';
         if (type == 'howtosection' || map['itemListElement'] != null) {
-          collect(map['itemListElement']);
+          final secName = _cleanHtmlText(map['name']?.toString() ?? '');
+          collect(
+            map['itemListElement'],
+            section: (secName != null && secName.isNotEmpty) ? secName : section,
+          );
         } else {
           final text = map['text'] ?? map['name'];
           if (text != null) {
             final cleaned = _cleanHtmlText(text.toString());
             if (cleaned != null && cleaned.isNotEmpty) {
-              texts.add(cleaned);
+              entries.add((text: cleaned, section: section));
             }
           }
         }
@@ -827,24 +976,47 @@ class RecipeImporterService {
     collect(raw);
 
     return [
-      for (var i = 0; i < texts.length; i++)
+      for (var i = 0; i < entries.length; i++)
         RecipeStep(
           id: _uuid.v4(),
           order: i + 1,
-          instruction: texts[i],
-          timerSeconds: IngredientParser.extractTimerSeconds(texts[i]),
+          instruction: entries[i].text,
+          timerSeconds: IngredientParser.extractTimerSeconds(entries[i].text),
+          section: entries[i].section,
         ),
     ];
   }
+
+  static final RegExp _ingHeadingExactRegex = RegExp(
+    r'^(?:ингредиенты|состав|продукты|вам понадобится|что понадобится|ingredients)\s*:?$',
+  );
+  static final RegExp _ingHeadingBroadRegex = RegExp(
+    r'ингредиент|состав|продукты|ingredients',
+  );
+  static final RegExp _stepHeadingExactRegex = RegExp(
+    r'^(?:приготовление|способ приготовления|как приготовить|пошаговый рецепт|инструкция|шаги|directions|instructions|method|preparation)\s*:?$',
+  );
+  static final RegExp _stepHeadingBroadRegex = RegExp(
+    r'приготовлен|инструкц|шаги|directions|instructions|method|preparation',
+  );
+  static final RegExp _articleFooterStopRegex = RegExp(
+    r'^(?:добавить в источники|поделиться|читайте также|все новости|топ новостей|нашли опечатку|комментарии|теги|реклама|подпишитесь|©)(?:\s|$|:)',
+  );
 
   static Recipe? _extractMicrodataOrHeuristic(
     dom.Document doc, {
     String? sourceUrl,
   }) {
     final now = DateTime.now().toUtc();
-    final title = doc.querySelector('[itemprop="name"]')?.text.trim() ??
-        _metaContent(doc, 'og:title') ??
-        doc.querySelector('h1')?.text.trim();
+    final recipeScopedName = _cleanHtmlText(
+      doc.querySelector('[itemtype*="Recipe"] [itemprop="name"]')?.text ?? '',
+    );
+    final h1Title = _cleanHtmlText(doc.querySelector('h1')?.text ?? '');
+    final ogTitle = _cleanHtmlText(_metaContent(doc, 'og:title') ?? '');
+    final anyItemPropName = _cleanHtmlText(
+      doc.querySelector('[itemprop="name"]')?.text ?? '',
+    );
+    final title = recipeScopedName ?? h1Title ?? ogTitle ?? anyItemPropName;
     if (title == null || title.isEmpty) return null;
 
     final description = _metaContent(doc, 'og:description') ?? '';
@@ -853,12 +1025,19 @@ class RecipeImporterService {
     final ingEls = doc.querySelectorAll(
       '[itemprop="recipeIngredient"], [itemprop="ingredients"]',
     );
-    final ingredients = ingEls
-        .map((e) => _cleanHtmlText(e.text))
-        .whereType<String>()
-        .where((s) => s.isNotEmpty)
-        .map((line) => IngredientParser.parseLine(line))
-        .toList();
+    final ingredients = <Ingredient>[];
+    String? microIngSection;
+    for (final e in ingEls) {
+      final line = _cleanHtmlText(e.text);
+      if (line == null || line.isEmpty) continue;
+      final parsed = IngredientParser.parseSectionOrItems(line);
+      if (parsed.section != null) microIngSection = parsed.section;
+      for (final item in parsed.items) {
+        ingredients.add(
+          IngredientParser.parseLine(item, section: microIngSection),
+        );
+      }
+    }
 
     final stepEls = doc.querySelectorAll(
       '[itemprop="recipeInstructions"] li, [itemprop="recipeInstructions"] p',
@@ -879,47 +1058,237 @@ class RecipeImporterService {
     }
 
     if (ingredients.isEmpty) {
-      final headings = doc.querySelectorAll('h2, h3, h4');
-      for (final h in headings) {
-        final ht = h.text.toLowerCase();
-        if (RegExp(r'ингредиент|состав|ingredients').hasMatch(ht)) {
-          final nextList = _findNextList(h);
-          if (nextList != null) {
-            for (final li in nextList.querySelectorAll('li')) {
-              final line = _cleanHtmlText(li.text);
-              if (line != null && line.isNotEmpty) {
-                ingredients.add(IngredientParser.parseLine(line));
-              }
+      final ingHeading = _findHeadingBlock(
+        doc,
+        _ingHeadingExactRegex,
+        _ingHeadingBroadRegex,
+      );
+      if (ingHeading != null) {
+        String? currentSection;
+        var sibling = ingHeading.nextElementSibling;
+        var walked = 0;
+        var stopped = false;
+
+        bool handleIngParagraph(String rawText) {
+          final lower = rawText.toLowerCase().replaceAll('ё', 'е');
+          if (_stepHeadingExactRegex.hasMatch(lower) ||
+              _articleFooterStopRegex.hasMatch(lower)) {
+            return false;
+          }
+          final parsed = IngredientParser.parseSectionOrItems(rawText);
+          if (parsed.section != null && parsed.items.isEmpty) {
+            currentSection = parsed.section;
+            return true;
+          }
+          if ((parsed.section != null && parsed.items.isNotEmpty) ||
+              parsed.items.length >= 2) {
+            if (parsed.section != null) {
+              currentSection = parsed.section;
             }
+            for (final item in parsed.items) {
+              ingredients.add(
+                IngredientParser.parseLine(item, section: currentSection),
+              );
+            }
+            return true;
+          }
+          if (parsed.items.length == 1 &&
+              _looksLikeStandaloneIngredientLine(parsed.items.first)) {
+            ingredients.add(
+              IngredientParser.parseLine(
+                parsed.items.first,
+                section: currentSection,
+              ),
+            );
+            return true;
+          }
+          if (ingredients.isNotEmpty && rawText.length > 90) {
+            return false;
+          }
+          return true;
+        }
+
+        while (sibling != null && walked < 35 && !stopped) {
+          walked++;
+          final tag = sibling.localName ?? '';
+          if (tag == 'h1' ||
+              tag == 'h2' ||
+              const {'nav', 'footer', 'aside', 'form'}.contains(tag)) {
             break;
           }
+          if (const {'script', 'style', 'noscript', 'svg'}.contains(tag)) {
+            sibling = sibling.nextElementSibling;
+            continue;
+          }
+
+          final sibText = _cleanHtmlText(sibling.text) ?? '';
+          if (sibText.isEmpty) {
+            sibling = sibling.nextElementSibling;
+            continue;
+          }
+          final sibLower = sibText.toLowerCase().replaceAll('ё', 'е');
+          if ((sibText.length <= 55 && _stepHeadingExactRegex.hasMatch(sibLower)) ||
+              _articleFooterStopRegex.hasMatch(sibLower)) {
+            break;
+          }
+
+          if (tag == 'ul' || tag == 'ol') {
+            for (final li in sibling.querySelectorAll('li')) {
+              final line = _cleanHtmlText(li.text);
+              if (line != null && line.isNotEmpty) {
+                final parsed = IngredientParser.parseSectionOrItems(line);
+                if (parsed.section != null) {
+                  currentSection = parsed.section;
+                }
+                for (final item in parsed.items) {
+                  ingredients.add(
+                    IngredientParser.parseLine(item, section: currentSection),
+                  );
+                }
+              }
+            }
+          } else if (tag == 'h3' || tag == 'h4' || tag == 'h5') {
+            if (sibText.length <= 60) {
+              currentSection = sibText.replaceAll(RegExp(r':+$'), '').trim();
+            }
+          } else {
+            final nestedLists = sibling.querySelectorAll('ul, ol');
+            final nestedPs = sibling.querySelectorAll('p');
+            if (nestedLists.isNotEmpty && nestedPs.isEmpty) {
+              for (final li in sibling.querySelectorAll('li')) {
+                final line = _cleanHtmlText(li.text);
+                if (line != null && line.isNotEmpty) {
+                  final parsed = IngredientParser.parseSectionOrItems(line);
+                  if (parsed.section != null) {
+                    currentSection = parsed.section;
+                  }
+                  for (final item in parsed.items) {
+                    ingredients.add(
+                      IngredientParser.parseLine(item, section: currentSection),
+                    );
+                  }
+                }
+              }
+            } else if (nestedPs.isNotEmpty && tag != 'p') {
+              for (final p in nestedPs) {
+                final pText = _cleanHtmlText(p.text);
+                if (pText == null || pText.isEmpty) continue;
+                if (!handleIngParagraph(pText)) {
+                  stopped = true;
+                  break;
+                }
+              }
+            } else {
+              if (!handleIngParagraph(sibText)) {
+                break;
+              }
+            }
+          }
+
+          sibling = sibling.nextElementSibling;
         }
       }
     }
 
     if (steps.isEmpty) {
-      final headings = doc.querySelectorAll('h2, h3, h4');
-      for (final h in headings) {
-        final ht = h.text.toLowerCase();
-        if (RegExp(r'приготовлен|инструкц|шаги|directions|instructions|method')
-            .hasMatch(ht)) {
-          final nextList = _findNextList(h);
-          if (nextList != null) {
-            for (final li in nextList.querySelectorAll('li')) {
+      final stepHeading = _findHeadingBlock(
+        doc,
+        _stepHeadingExactRegex,
+        _stepHeadingBroadRegex,
+        maxLen: 55,
+      );
+      if (stepHeading != null) {
+        String? currentStepSection;
+        final seenSteps = <String>{};
+        var sibling = stepHeading.nextElementSibling;
+        var walked = 0;
+
+        bool walkStepNode(dom.Element el) {
+          final tag = el.localName ?? '';
+          if (tag == 'h1' ||
+              tag == 'h2' ||
+              const {'nav', 'footer', 'aside', 'form'}.contains(tag)) {
+            return false;
+          }
+          if (const {'script', 'style', 'noscript', 'svg', 'figure'}
+              .contains(tag)) {
+            return true;
+          }
+
+          final elText = _cleanHtmlText(el.text) ?? '';
+          if (elText.isEmpty) return true;
+          final elLower = elText.toLowerCase().replaceAll('ё', 'е');
+          if (_articleFooterStopRegex.hasMatch(elLower)) {
+            return false;
+          }
+
+          if (tag == 'ol' || tag == 'ul') {
+            final metaAttr =
+                '${el.className} ${el.id}'.toLowerCase();
+            if (RegExp(r'tag|share|social|news|menu|related')
+                .hasMatch(metaAttr)) {
+              return true;
+            }
+            for (final li in el.querySelectorAll('li')) {
               final line = _cleanHtmlText(li.text);
-              if (line != null && line.length > 4) {
+              if (line != null && line.length > 4 && seenSteps.add(line)) {
                 steps.add(
                   RecipeStep(
                     id: _uuid.v4(),
                     order: steps.length + 1,
                     instruction: line,
                     timerSeconds: IngredientParser.extractTimerSeconds(line),
+                    section: currentStepSection,
                   ),
                 );
               }
             }
-            break;
+            return true;
           }
+
+          if (tag == 'h3' || tag == 'h4' || tag == 'h5') {
+            if (elText.length <= 60) {
+              currentStepSection =
+                  elText.replaceAll(RegExp(r':+$'), '').trim();
+            }
+            return true;
+          }
+
+          if (tag == 'p' ||
+              (tag == 'div' && el.querySelectorAll('p, ol, ul').isEmpty)) {
+            if (RegExp(r'^(?:фото|текст|источник|автор|читайте)\s*:')
+                .hasMatch(elLower)) {
+              return true;
+            }
+            if (elText.length <= 55 &&
+                elText.endsWith(':') &&
+                elText.split(RegExp(r'\s+')).length <= 5) {
+              currentStepSection =
+                  elText.substring(0, elText.length - 1).trim();
+            } else if (elText.length > 15 && seenSteps.add(elText)) {
+              steps.add(
+                RecipeStep(
+                  id: _uuid.v4(),
+                  order: steps.length + 1,
+                  instruction: elText,
+                  timerSeconds: IngredientParser.extractTimerSeconds(elText),
+                  section: currentStepSection,
+                ),
+              );
+            }
+            return true;
+          }
+
+          for (final child in el.children) {
+            if (!walkStepNode(child)) return false;
+          }
+          return true;
+        }
+
+        while (sibling != null && walked < 45) {
+          walked++;
+          if (!walkStepNode(sibling)) break;
+          sibling = sibling.nextElementSibling;
         }
       }
     }
@@ -942,19 +1311,45 @@ class RecipeImporterService {
     );
   }
 
-  static dom.Element? _findNextList(dom.Element heading) {
-    var sibling = heading.nextElementSibling;
-    var depth = 0;
-    while (sibling != null && depth < 4) {
-      if (sibling.localName == 'ul' || sibling.localName == 'ol') {
-        return sibling;
+  static dom.Element? _findHeadingBlock(
+    dom.Document doc,
+    RegExp exactPattern,
+    RegExp broadPattern, {
+    int maxLen = 50,
+  }) {
+    final candidates = doc.querySelectorAll('h2, h3, h4, h5, p, strong, b');
+    for (final el in candidates) {
+      final text = _cleanHtmlText(el.text);
+      if (text == null || text.isEmpty || text.length > maxLen) continue;
+      final lower = text.toLowerCase().replaceAll('ё', 'е');
+      if (exactPattern.hasMatch(lower)) {
+        if ((el.localName == 'strong' || el.localName == 'b') &&
+            el.parent != null &&
+            (el.parent!.localName == 'p' || el.parent!.localName == 'div') &&
+            (_cleanHtmlText(el.parent!.text)?.length ?? 999) <= maxLen + 15) {
+          return el.parent!;
+        }
+        return el;
       }
-      final nested = sibling.querySelector('ul, ol');
-      if (nested != null) return nested;
-      sibling = sibling.nextElementSibling;
-      depth++;
+    }
+
+    for (final el in doc.querySelectorAll('h2, h3, h4, h5')) {
+      final text = _cleanHtmlText(el.text);
+      if (text == null || text.isEmpty || text.length > maxLen) continue;
+      final lower = text.toLowerCase().replaceAll('ё', 'е');
+      if (!lower.contains('. ') && broadPattern.hasMatch(lower)) {
+        return el;
+      }
     }
     return null;
+  }
+
+  static bool _looksLikeStandaloneIngredientLine(String line) {
+    if (line.length > 85) return false;
+    return RegExp(
+      r'\d+\s*(?:г|гр|кг|мл|л|шт|ст\.?л|ч\.?л|стакан\w*|зубч\w*|пуч\w*|щеп\w*|банк\w*|tbsp|tsp|cup\w*|oz|lb\w*|g|ml|kg|pcs)(?:\s|\.|,|;|$)|по вкусу|to taste',
+      caseSensitive: false,
+    ).hasMatch(line);
   }
 
   static String? _extractImageUrl(dynamic imageField) {
@@ -1032,15 +1427,6 @@ class RecipeImporterService {
     }
     final text = doc.body?.text ?? html;
     return text.replaceAll(RegExp(r'\s+'), ' ').trim();
-  }
-
-  bool _looksRussian(Recipe recipe) {
-    final sample =
-        '${recipe.title} ${recipe.ingredients.take(4).map((e) => e.name).join(' ')}';
-    final letters = RegExp(r'[a-zA-Zа-яА-ЯёЁ]').allMatches(sample).length;
-    if (letters == 0) return true;
-    final cyrillic = RegExp(r'[а-яА-ЯёЁ]').allMatches(sample).length;
-    return (cyrillic / letters) >= 0.3;
   }
 
   String? _normalizeUrl(String raw) {

@@ -41,13 +41,15 @@ class AiService {
         ? ' (на русском)'
         : (toEn ? ' (in English)' : '');
     final translateRule = toRu
-        ? '- ОБЯЗАТЕЛЬНО переведи ВСЕ текстовые поля на грамотный кулинарный русский язык: title, description, каждый ingredients[].name, каждый ingredients[].note (заметки к продуктам), каждый steps[].instruction (шаги приготовления) и каждый steps[].tip (советы). Не оставляй английские фразы в note и steps.'
+        ? '- ОБЯЗАТЕЛЬНО переведи ВСЕ текстовые поля на грамотный кулинарный русский язык: title, description, каждый ingredients[].section, каждый ingredients[].name, каждый ingredients[].note (заметки к продуктам), каждый steps[].section, каждый steps[].instruction (шаги приготовления) и каждый steps[].tip (советы). Не оставляй английские фразы в note и steps.'
         : (toEn
-            ? '- MANDATORY: Translate EVERY text field into natural, professional culinary English: title, description, every ingredients[].name, every ingredients[].note, every steps[].instruction, and every steps[].tip. Do not leave Russian text in notes or steps. Keep numeric amounts exact.'
-            : '');
+            ? '- MANDATORY: Translate EVERY text field into natural, professional culinary English: title, description, every ingredients[].section, every ingredients[].name, every ingredients[].note, every steps[].section, every steps[].instruction, and every steps[].tip. Do not leave Russian text in notes or steps. Keep numeric amounts exact.'
+            : '- Сохраняй исходный язык рецепта во всех полях без перевода.');
     final unitsRule = toEn
         ? '- Keep units normalized as: g, kg, ml, L, pcs, tbsp, tsp, cup, clove, pinch, bunch, to taste.'
-        : '- Единицы измерения нормализуй в: г, кг, мл, л, шт, ст.л., ч.л., стакан, зубчик, щепотка, пучок, по вкусу.';
+        : (toRu
+            ? '- Единицы измерения нормализуй в: г, кг, мл, л, шт, ст.л., ч.л., стакан, зубчик, щепотка, пучок, по вкусу.'
+            : '- Сохраняй единицы измерения в языке оригинала рецепта (без принудительного перевода).');
 
     final prompt = '''
 Ты профессиональный шеф-повар и парсер техкарт.
@@ -60,14 +62,15 @@ class AiService {
   "servings": 4,
   "isPrep": false,
   "ingredients": [
-    {"name": "Название продукта", "amount": 200, "unit": "${toEn ? 'g' : 'г'}", "note": "опционально"}
+    {"name": "Название продукта", "amount": 200, "unit": "${toEn ? 'g' : 'г'}", "note": "опционально", "section": "опционально: раздел, например Для бисквита / Для соуса"}
   ],
   "steps": [
-    {"instruction": "Текст шага", "timerSeconds": 600, "tip": "опциональный совет шефа"}
+    {"instruction": "Текст шага", "timerSeconds": 600, "tip": "опциональный совет шефа", "section": "опционально: раздел"}
   ]
 }
 Правила:
 $unitsRule
+- Если рецепт состоит из нескольких частей (например: бисквит, крем, суфле, глазурь, соус), укажи название части в поле "section" у соответствующих ингредиентов и шагов, иначе null.
 - Если в шаге есть время готовки/варки/запекания, укажи его в timerSeconds (целое число секунд), иначе null.
 $translateRule
 
@@ -78,19 +81,42 @@ $truncated
     final jsonMap = await _requestJsonObject(prompt: prompt, settings: settings);
     if (jsonMap == null) return null;
 
+    return _recipeFromJsonMap(
+      jsonMap,
+      sourceUrl: sourceUrl,
+      photoUrl: photoUrl,
+      toRu: toRu,
+      toEn: toEn,
+      preferEnglishFallback: toEn || (!toRu && settings.isEnglish),
+    );
+  }
+
+  Recipe? _recipeFromJsonMap(
+    Map<String, dynamic> jsonMap, {
+    String? sourceUrl,
+    String? photoUrl,
+    required bool toRu,
+    required bool toEn,
+    required bool preferEnglishFallback,
+  }) {
     final now = DateTime.now().toUtc();
     final rawIngredients = (jsonMap['ingredients'] as List<dynamic>?) ?? const [];
     final ingredients = rawIngredients.whereType<Map>().map((m) {
       final map = Map<String, dynamic>.from(m);
-      final rawUnit = map['unit']?.toString().trim() ?? (toEn ? 'g' : 'г');
+      final rawUnitStr = map['unit']?.toString().trim() ?? '';
+      final effectiveUnit = rawUnitStr.isEmpty
+          ? (preferEnglishFallback ? 'g' : 'г')
+          : (toRu ? IngredientParser.normalizeUnit(rawUnitStr) : rawUnitStr);
+      final rawSection = map['section']?.toString().trim();
+      final rawNote = map['note']?.toString().trim();
       return Ingredient(
         id: _uuid.v4(),
-        name: map['name']?.toString().trim() ?? (toEn ? 'Ingredient' : 'Ингредиент'),
+        name: map['name']?.toString().trim() ??
+            (preferEnglishFallback ? 'Ingredient' : 'Ингредиент'),
         amount: (map['amount'] as num?)?.toDouble() ?? 0,
-        unit: toEn ? rawUnit : IngredientParser.normalizeUnit(rawUnit),
-        note: map['note']?.toString().trim().isEmpty == true
-            ? null
-            : map['note']?.toString().trim(),
+        unit: effectiveUnit,
+        note: (rawNote == null || rawNote.isEmpty) ? null : rawNote,
+        section: (rawSection == null || rawSection.isEmpty) ? null : rawSection,
       );
     }).toList();
 
@@ -104,15 +130,16 @@ $truncated
         if (text.isEmpty) continue;
         final timerSec = (map['timerSeconds'] as num?)?.toInt() ??
             IngredientParser.extractTimerSeconds(text);
+        final rawTip = map['tip']?.toString().trim();
+        final rawSection = map['section']?.toString().trim();
         steps.add(
           RecipeStep(
             id: _uuid.v4(),
             order: steps.length + 1,
             instruction: text,
             timerSeconds: (timerSec != null && timerSec > 0) ? timerSec : null,
-            tip: map['tip']?.toString().trim().isEmpty == true
-                ? null
-                : map['tip']?.toString().trim(),
+            tip: (rawTip == null || rawTip.isEmpty) ? null : rawTip,
+            section: (rawSection == null || rawSection.isEmpty) ? null : rawSection,
           ),
         );
       } else if (item is String && item.trim().isNotEmpty) {
@@ -135,7 +162,7 @@ $truncated
     return Recipe(
       id: _uuid.v4(),
       title: title.isEmpty
-          ? (toEn ? 'Imported recipe' : 'Импортированный рецепт')
+          ? (preferEnglishFallback ? 'Imported recipe' : 'Импортированный рецепт')
           : title,
       description: jsonMap['description']?.toString().trim() ?? '',
       photoUrl: photoUrl,
@@ -168,10 +195,21 @@ $truncated
       'servings': recipe.servings,
       'isPrep': recipe.isPrep,
       'ingredients': recipe.ingredients
-          .map((e) => {'name': e.name, 'amount': e.amount, 'unit': e.unit, 'note': e.note})
+          .map((e) => {
+                'name': e.name,
+                'amount': e.amount,
+                'unit': e.unit,
+                'note': e.note,
+                if (e.section != null) 'section': e.section,
+              })
           .toList(),
       'steps': recipe.steps
-          .map((s) => {'instruction': s.instruction, 'timerSeconds': s.timerSeconds, 'tip': s.tip})
+          .map((s) => {
+                'instruction': s.instruction,
+                'timerSeconds': s.timerSeconds,
+                'tip': s.tip,
+                if (s.section != null) 'section': s.section,
+              })
           .toList(),
     });
 
@@ -195,6 +233,7 @@ $truncated
           tIng.copyWith(
             id: orig.id,
             subRecipeId: orig.subRecipeId,
+            section: tIng.section ?? orig.section,
             coldLossPercent: orig.coldLossPercent,
             hotLossPercent: orig.hotLossPercent,
             nutritionPer100gOverride: orig.nutritionPer100gOverride,
@@ -202,6 +241,22 @@ $truncated
         );
       } else {
         preservedIngredients.add(tIng);
+      }
+    }
+
+    final preservedSteps = <RecipeStep>[];
+    for (var i = 0; i < translated.steps.length; i++) {
+      final tStep = translated.steps[i];
+      if (i < recipe.steps.length) {
+        final origStep = recipe.steps[i];
+        preservedSteps.add(
+          tStep.copyWith(
+            id: origStep.id,
+            section: tStep.section ?? origStep.section,
+          ),
+        );
+      } else {
+        preservedSteps.add(tStep);
       }
     }
 
@@ -215,6 +270,7 @@ $truncated
       isImported: recipe.isImported,
       targetYieldGrams: recipe.targetYieldGrams,
       ingredients: preservedIngredients,
+      steps: preservedSteps,
       manualNutritionOverride: recipe.manualNutritionOverride,
       createdAt: recipe.createdAt,
       updatedAt: DateTime.now().toUtc(),
@@ -268,6 +324,272 @@ ${jsonEncode(ingredientNames)}
       }
     }
     return result;
+  }
+
+  /// Голосовой Pro-режим: распознавание аудиозаписи и сборка структурированной техкарты
+  Future<({Recipe? recipe, String? transcript, String? error})>
+      extractRecipeFromAudio({
+    required String base64Audio,
+    required String mimeType,
+    required AppSettings settings,
+    String? localeCode,
+  }) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        recipe: null,
+        transcript: null,
+        error: isEn
+            ? 'API key is required for AI Pro voice mode'
+            : 'Укажите AI API-ключ для голосового Pro-режима',
+      );
+    }
+    if (base64Audio.trim().isEmpty) {
+      return (
+        recipe: null,
+        transcript: null,
+        error: isEn ? 'Audio recording is empty' : 'Аудиозапись пуста',
+      );
+    }
+
+    try {
+      if (settings.aiProvider == AiProvider.gemini) {
+        final effectiveLocale =
+            (localeCode ?? settings.localeCode).trim().toLowerCase();
+        final preferEn = effectiveLocale == 'en';
+        final prompt = '''
+Ты профессиональный шеф-повар и голосовой парсер техкарт.
+Внимательно прослушай аудиозапись диктовки рецепта, точно расшифруй речь на том языке, на котором говорит пользователь (не переводи на другой язык), нормализуй разговорные количества ("полкило" -> 500 г, "пол чайной ложки" -> 0.5 ч.л., "полчаса" -> 1800 секунд) и верни СТРОГО валидный JSON-объект:
+{
+  "transcript": "Полная точная расшифровка речи текстом",
+  "title": "Название блюда",
+  "description": "Краткое описание подачи и вкуса",
+  "prepTimeMinutes": 15,
+  "cookTimeMinutes": 30,
+  "servings": 4,
+  "isPrep": false,
+  "ingredients": [
+    {"name": "Название продукта", "amount": 200, "unit": "${preferEn ? 'g' : 'г'}", "note": "опционально", "section": "опционально: раздел, например Для теста / Для соуса"}
+  ],
+  "steps": [
+    {"instruction": "Текст шага", "timerSeconds": 600, "tip": "опциональный совет", "section": "опционально: раздел"}
+  ]
+}
+Правила:
+- Если диктуются отдельные компоненты (тесто, крем, соус), проставь название раздела в "section".
+- Если указано время варки/запекания/жарки, рассчитай timerSeconds в секундах.
+- Сохраняй исходный язык речи пользователя во всех полях.
+''';
+        final res = await _callGeminiWithAudio(
+          prompt: prompt,
+          base64Audio: base64Audio,
+          mimeType: mimeType,
+          settings: settings,
+        );
+        if (res.json == null) {
+          return (
+            recipe: null,
+            transcript: null,
+            error: res.error ??
+                (isEn
+                    ? 'Failed to parse audio via Gemini'
+                    : 'Не удалось распознать аудио через Gemini'),
+          );
+        }
+        final transcript = res.json!['transcript']?.toString().trim();
+        final recipe = _recipeFromJsonMap(
+          res.json!,
+          toRu: !preferEn && !isEn,
+          toEn: false,
+          preferEnglishFallback: preferEn || isEn,
+        );
+        return (
+          recipe: recipe,
+          transcript: transcript,
+          error: recipe == null
+              ? (isEn ? 'Could not structure recipe' : 'Не удалось собрать техкарту')
+              : null,
+        );
+      } else {
+        final whisper = await _transcribeWithOpenAiWhisper(
+          base64Audio: base64Audio,
+          mimeType: mimeType,
+          settings: settings,
+          localeCode: localeCode,
+        );
+        final transcript = whisper.text?.trim() ?? '';
+        if (transcript.isEmpty) {
+          return (
+            recipe: null,
+            transcript: null,
+            error: whisper.error ??
+                (isEn
+                    ? 'Whisper returned an empty transcript'
+                    : 'Whisper вернул пустую расшифровку'),
+          );
+        }
+        final recipe = await extractOrTranslateRecipe(
+          rawContent: transcript,
+          settings: settings,
+          translateToRussian: false,
+          targetLocale: null,
+        );
+        return (
+          recipe: recipe,
+          transcript: transcript,
+          error: recipe == null
+              ? (isEn
+                  ? 'Audio transcribed, but GPT failed to build JSON recipe'
+                  : 'Речь расшифрована, но модель не собрала JSON техкарты')
+              : null,
+        );
+      }
+    } catch (e) {
+      return (
+        recipe: null,
+        transcript: null,
+        error: isEn ? 'Audio processing error: $e' : 'Ошибка обработки аудио: $e',
+      );
+    }
+  }
+
+  /// Расшифровка голосовой заметки / диктовки в чистый текст (AI Pro)
+  Future<({String? text, String? error})> transcribeAudioToText({
+    required String base64Audio,
+    required String mimeType,
+    required AppSettings settings,
+    String? localeCode,
+  }) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        text: null,
+        error: isEn
+            ? 'API key is required for AI transcription'
+            : 'Укажите AI API-ключ для расшифровки речи',
+      );
+    }
+    if (base64Audio.trim().isEmpty) {
+      return (
+        text: null,
+        error: isEn ? 'Audio recording is empty' : 'Аудиозапись пуста',
+      );
+    }
+
+    try {
+      if (settings.aiProvider == AiProvider.gemini) {
+        final res = await _callGeminiWithAudio(
+          prompt:
+              'Расшифруй аудиозапись дословно на языке оригинала с аккуратной кулинарной пунктуацией и верни СТРОГО JSON {"text": "..."}',
+          base64Audio: base64Audio,
+          mimeType: mimeType,
+          settings: settings,
+        );
+        final text = res.json?['text']?.toString().trim();
+        if (text != null && text.isNotEmpty) {
+          return (text: text, error: null);
+        }
+        return (
+          text: null,
+          error: res.error ??
+              (isEn ? 'Empty transcription result' : 'Пустой результат расшифровки'),
+        );
+      } else {
+        return await _transcribeWithOpenAiWhisper(
+          base64Audio: base64Audio,
+          mimeType: mimeType,
+          settings: settings,
+          localeCode: localeCode,
+        );
+      }
+    } catch (e) {
+      return (
+        text: null,
+        error: isEn ? 'Transcription error: $e' : 'Ошибка расшифровки: $e',
+      );
+    }
+  }
+
+  /// Проверка Pro-режима распознавания речи на реальном кулинарном примере
+  Future<({bool ok, String message, Recipe? sampleRecipe})>
+      testVoiceProConnection(AppSettings settings) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        ok: false,
+        message: isEn
+            ? 'Enter an API key first to test AI Pro voice mode.'
+            : 'Сначала введите API-ключ для проверки AI Pro.',
+        sampleRecipe: null,
+      );
+    }
+
+    final effectiveModel = settings.aiModel.trim().isEmpty
+        ? settings.aiProvider.defaultModel
+        : settings.aiModel.trim();
+    final sampleText = isEn
+        ? 'Tomato soup. Ingredients: two hundred grams ripe tomatoes, half a liter vegetable broth, half a teaspoon salt. Steps: simmer for half an hour.'
+        : 'Борщ домашний. Ингредиенты: двести грамм говядины, полкило картофеля, пол чайной ложки соли. Приготовление: варить полчаса.';
+
+    try {
+      final prompt = '''
+Ты шеф-парсер голосовой диктовки рецепта. Верни СТРОГО валидный JSON-объект по схеме:
+{
+  "title": "Название блюда",
+  "description": "Кратко",
+  "prepTimeMinutes": 10,
+  "cookTimeMinutes": 30,
+  "servings": 2,
+  "isPrep": false,
+  "ingredients": [{"name": "Продукт", "amount": 200, "unit": "${isEn ? 'g' : 'г'}"}],
+  "steps": [{"instruction": "Шаг", "timerSeconds": 1800}]
+}
+Текст диктовки:
+$sampleText
+''';
+      final result = await _requestJsonObjectDetailed(
+        prompt: prompt,
+        settings: settings,
+      );
+      if (result.json == null) {
+        return (
+          ok: false,
+          message: result.error ??
+              (isEn ? 'AI Pro check failed' : 'Не удалось проверить AI Pro'),
+          sampleRecipe: null,
+        );
+      }
+
+      final recipe = _recipeFromJsonMap(
+        result.json!,
+        toRu: !isEn,
+        toEn: isEn,
+        preferEnglishFallback: isEn,
+      );
+      if (recipe == null || recipe.ingredients.isEmpty) {
+        return (
+          ok: false,
+          message: isEn
+              ? 'Model responded, but did not return ingredients JSON.'
+              : 'Модель ответила, но не вернула структурированные ингредиенты.',
+          sampleRecipe: null,
+        );
+      }
+
+      return (
+        ok: true,
+        message: isEn
+            ? 'AI Pro ready (${settings.aiProvider.label}, $effectiveModel): "${recipe.title}" · ${recipe.ingredients.length} ing., ${recipe.steps.length} step(s)'
+            : 'AI Pro готов (${settings.aiProvider.label}, $effectiveModel): «${recipe.title}» · ${recipe.ingredients.length} ингр., ${recipe.steps.length} шаг.',
+        sampleRecipe: recipe,
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        message: isEn ? 'Connection error: $e' : 'Ошибка подключения: $e',
+        sampleRecipe: null,
+      );
+    }
   }
 
   /// Быстрая проверка валидности API-ключа в Настройках
@@ -353,6 +675,116 @@ ${jsonEncode(ingredientNames)}
         )
         .timeout(const Duration(seconds: 25));
 
+    return _parseGeminiResponse(response);
+  }
+
+  Future<({Map<String, dynamic>? json, String? error})> _callGeminiWithAudio({
+    required String prompt,
+    required String base64Audio,
+    required String mimeType,
+    required AppSettings settings,
+  }) async {
+    final model = settings.aiModel.trim().isEmpty
+        ? AiProvider.gemini.defaultModel
+        : settings.aiModel.trim();
+    final apiKey = settings.aiApiKey.trim();
+    final cleanMime = mimeType.split(';').first.trim();
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+    );
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: jsonEncode({
+            'contents': [
+              {
+                'parts': [
+                  {
+                    'inlineData': {
+                      'mimeType': cleanMime.isEmpty ? 'audio/mp4' : cleanMime,
+                      'data': base64Audio,
+                    },
+                  },
+                  {'text': prompt},
+                ],
+              },
+            ],
+            'generationConfig': {
+              'responseMimeType': 'application/json',
+              'temperature': 0.2,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+
+    return _parseGeminiResponse(response);
+  }
+
+  Future<({String? text, String? error})> _transcribeWithOpenAiWhisper({
+    required String base64Audio,
+    required String mimeType,
+    required AppSettings settings,
+    String? localeCode,
+  }) async {
+    final bytes = base64Decode(base64Audio);
+    final cleanMime = mimeType.split(';').first.trim();
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('https://api.openai.com/v1/audio/transcriptions'),
+    );
+    req.headers['Authorization'] = 'Bearer ${settings.aiApiKey.trim()}';
+    req.fields['model'] = 'whisper-1';
+    final lang = (localeCode ?? settings.localeCode).trim().toLowerCase();
+    if (lang == 'ru' || lang == 'en') {
+      req.fields['language'] = lang;
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: _audioFilenameForMime(cleanMime),
+      ),
+    );
+
+    final streamed = await _client.send(req).timeout(const Duration(seconds: 45));
+    final response = await http.Response.fromStream(streamed);
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final apiErr = _extractApiErrorMessage(bodyText);
+      return (
+        text: null,
+        error: apiErr != null
+            ? 'HTTP ${response.statusCode}: $apiErr'
+            : 'HTTP ${response.statusCode} от OpenAI Whisper',
+      );
+    }
+
+    final decoded = jsonDecode(bodyText);
+    if (decoded is Map) {
+      final text = decoded['text']?.toString().trim();
+      if (text != null && text.isNotEmpty) {
+        return (text: text, error: null);
+      }
+    }
+    return (text: null, error: 'Whisper вернул пустой ответ');
+  }
+
+  String _audioFilenameForMime(String mimeType) {
+    final lower = mimeType.toLowerCase();
+    if (lower.contains('webm')) return 'dictation.webm';
+    if (lower.contains('ogg')) return 'dictation.ogg';
+    if (lower.contains('wav')) return 'dictation.wav';
+    if (lower.contains('mpeg') || lower.contains('mp3')) return 'dictation.mp3';
+    return 'dictation.m4a';
+  }
+
+  ({Map<String, dynamic>? json, String? error}) _parseGeminiResponse(
+    http.Response response,
+  ) {
     final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final apiErr = _extractApiErrorMessage(bodyText);

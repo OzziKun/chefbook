@@ -10,6 +10,7 @@ class Ingredient {
   final String? subRecipeId;
   final NutritionInfo? nutritionPer100gOverride;
   final String? note;
+  final String? section;
 
   /// Процент потерь при холодной обработке (очистка/разделка: Брутто → Нетто), 0..95.
   final double coldLossPercent;
@@ -27,12 +28,14 @@ class Ingredient {
     this.subRecipeId,
     this.nutritionPer100gOverride,
     this.note,
+    this.section,
     this.coldLossPercent = 0.0,
     this.hotLossPercent = 0.0,
   });
 
   bool get isSubRecipe => subRecipeId != null && subRecipeId!.isNotEmpty;
   bool get hasLosses => coldLossPercent != 0.0 || hotLossPercent != 0.0;
+  bool get hasSection => section != null && section!.trim().isNotEmpty;
 
   Ingredient copyWith({
     String? id,
@@ -45,6 +48,8 @@ class Ingredient {
     bool clearNutritionOverride = false,
     String? note,
     bool clearNote = false,
+    String? section,
+    bool clearSection = false,
     double? coldLossPercent,
     double? hotLossPercent,
   }) {
@@ -58,6 +63,7 @@ class Ingredient {
           ? null
           : (nutritionPer100gOverride ?? this.nutritionPer100gOverride),
       note: clearNote ? null : (note ?? this.note),
+      section: clearSection ? null : (section ?? this.section),
       coldLossPercent: coldLossPercent ?? this.coldLossPercent,
       hotLossPercent: hotLossPercent ?? this.hotLossPercent,
     );
@@ -72,25 +78,31 @@ class Ingredient {
         if (nutritionPer100gOverride != null)
           'nutritionPer100gOverride': nutritionPer100gOverride!.toJson(),
         if (note != null) 'note': note,
+        if (section != null && section!.trim().isNotEmpty)
+          'section': section!.trim(),
         if (coldLossPercent != 0.0) 'coldLossPercent': coldLossPercent,
         if (hotLossPercent != 0.0) 'hotLossPercent': hotLossPercent,
       };
 
-  factory Ingredient.fromJson(Map<String, dynamic> json) => Ingredient(
-        id: json['id']?.toString() ?? '',
-        name: json['name']?.toString() ?? '',
-        amount: (json['amount'] as num?)?.toDouble() ?? 0,
-        unit: json['unit']?.toString() ?? 'г',
-        subRecipeId: json['subRecipeId']?.toString(),
-        nutritionPer100gOverride: json['nutritionPer100gOverride'] is Map
-            ? NutritionInfo.fromJson(
-                Map<String, dynamic>.from(
-                  json['nutritionPer100gOverride'] as Map,
-                ),
-              )
-            : null,
-        note: json['note']?.toString(),
-        coldLossPercent: (json['coldLossPercent'] as num?)?.toDouble() ?? 0.0,
-        hotLossPercent: (json['hotLossPercent'] as num?)?.toDouble() ?? 0.0,
-      );
+  factory Ingredient.fromJson(Map<String, dynamic> json) {
+    final rawSection = json['section']?.toString().trim();
+    return Ingredient(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      amount: (json['amount'] as num?)?.toDouble() ?? 0,
+      unit: json['unit']?.toString() ?? 'г',
+      subRecipeId: json['subRecipeId']?.toString(),
+      nutritionPer100gOverride: json['nutritionPer100gOverride'] is Map
+          ? NutritionInfo.fromJson(
+              Map<String, dynamic>.from(
+                json['nutritionPer100gOverride'] as Map,
+              ),
+            )
+          : null,
+      note: json['note']?.toString(),
+      section: (rawSection == null || rawSection.isEmpty) ? null : rawSection,
+      coldLossPercent: (json['coldLossPercent'] as num?)?.toDouble() ?? 0.0,
+      hotLossPercent: (json['hotLossPercent'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
 }
