@@ -35,6 +35,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _obscureKey = true;
   bool _testingAi = false;
+  bool _testingVoicePro = false;
+  String? _voiceProTestResult;
+  bool? _voiceProTestOk;
   bool _testingProxy = false;
   int _versionTapCount = 0;
 
@@ -423,6 +426,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // ==================== СЛОЙ 2: РАСШИРЕННЫЕ ====================
               _SectionHeader(s.settingsAdvancedHeader),
+              _buildVoiceSettingsCard(context, provider, settings, s),
+              const SizedBox(height: 10),
               Card(
                 child: Column(
                   children: [
@@ -959,6 +964,242 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await provider.setChefName(ctrl.text);
     }
     ctrl.dispose();
+  }
+
+  Widget _buildVoiceSettingsCard(
+    BuildContext context,
+    AppProvider provider,
+    AppSettings settings,
+    AppStrings s,
+  ) {
+    final cs = Theme.of(context).colorScheme;
+    final isPro = settings.voiceRecognitionMode.isAiPro;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.mic_rounded,
+                  color: isPro ? cs.tertiary : cs.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    s.voiceSettingsTitle,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isPro ? cs.tertiaryContainer : cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    isPro ? s.voiceModeBadgePro : s.voiceModeBadgeFree,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: isPro
+                              ? cs.onTertiaryContainer
+                              : cs.onPrimaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<VoiceRecognitionMode>(
+                key: const Key('voice_mode_selector'),
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(
+                    value: VoiceRecognitionMode.deviceFree,
+                    icon: const Icon(Icons.mic_none_rounded, size: 17),
+                    label: Text(s.voiceModeFreeLabel),
+                  ),
+                  ButtonSegment(
+                    value: VoiceRecognitionMode.aiPro,
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                    label: Text(s.voiceModeAiProLabel),
+                  ),
+                ],
+                selected: {settings.voiceRecognitionMode},
+                onSelectionChanged: (set) {
+                  provider.setVoiceRecognitionMode(set.first);
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isPro ? s.voiceModeAiProDesc : s.voiceModeFreeDesc,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (isPro) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<AiProvider>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: AiProvider.gemini,
+                      label: Text('Google Gemini'),
+                    ),
+                    ButtonSegment(
+                      value: AiProvider.openai,
+                      label: Text('OpenAI'),
+                    ),
+                  ],
+                  selected: {settings.aiProvider},
+                  onSelectionChanged: (set) {
+                    final next = set.first;
+                    _modelCtrl.text = next.defaultModel;
+                    provider.updateSettings(
+                      settings.copyWith(
+                        aiProvider: next,
+                        aiModel: next.defaultModel,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('voice_pro_api_key_field'),
+                controller: _apiKeyCtrl,
+                obscureText: _obscureKey,
+                decoration: InputDecoration(
+                  labelText: '${settings.aiProvider.label} API Key',
+                  hintText: settings.aiProvider == AiProvider.gemini
+                      ? 'AQ.... / AIza...'
+                      : 'sk-...',
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _obscureKey
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                    onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('voice_pro_model_field'),
+                controller: _modelCtrl,
+                decoration: InputDecoration(
+                  labelText: s.aiModelLabel,
+                  hintText: 'gemini-3.5-flash-lite / gpt-4o-mini',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  FilledButton(
+                    key: const Key('voice_pro_save_btn'),
+                    onPressed: () async {
+                      await provider.updateSettings(
+                        settings.copyWith(
+                          aiApiKey: _apiKeyCtrl.text.trim(),
+                          aiModel: _modelCtrl.text.trim().isEmpty
+                              ? settings.aiProvider.defaultModel
+                              : _modelCtrl.text.trim(),
+                        ),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(s.aiSavedMsg)),
+                      );
+                    },
+                    child: Text(s.saveKey),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('voice_pro_test_btn'),
+                    onPressed: _testingVoicePro
+                        ? null
+                        : () async {
+                            setState(() {
+                              _testingVoicePro = true;
+                              _voiceProTestResult = null;
+                            });
+                            final tempSettings = settings.copyWith(
+                              aiApiKey: _apiKeyCtrl.text.trim(),
+                              aiModel: _modelCtrl.text.trim().isEmpty
+                                  ? settings.aiProvider.defaultModel
+                                  : _modelCtrl.text.trim(),
+                            );
+                            final res = await provider.aiService
+                                .testVoiceProConnection(tempSettings);
+                            if (!context.mounted) return;
+                            setState(() {
+                              _testingVoicePro = false;
+                              _voiceProTestOk = res.ok;
+                              _voiceProTestResult = res.message;
+                            });
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(res.message)),
+                            );
+                          },
+                    icon: _testingVoicePro
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.graphic_eq_rounded, size: 18),
+                    label: Text(
+                      _testingVoicePro
+                          ? s.voiceAiProTestingBtn
+                          : s.voiceAiProTestBtn,
+                    ),
+                  ),
+                ],
+              ),
+              if (_voiceProTestResult != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _voiceProTestOk == true
+                        ? cs.primaryContainer.withValues(alpha: 0.55)
+                        : cs.errorContainer.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(ChefTokens.radiusSm),
+                  ),
+                  child: Text(
+                    _voiceProTestResult!,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: _voiceProTestOk == true
+                              ? cs.onPrimaryContainer
+                              : cs.onErrorContainer,
+                        ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                s.voiceFutureProNote,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 

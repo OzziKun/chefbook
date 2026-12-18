@@ -32,6 +32,7 @@ import '../services/storage_repository.dart';
 import '../services/timer_service.dart';
 import '../services/unit_converter_service.dart';
 import '../services/update_service.dart';
+import '../services/voice_recognition_service.dart';
 import '../utils/formatters.dart';
 
 enum RecipeSortMode {
@@ -58,6 +59,7 @@ class AppProvider extends ChangeNotifier {
   final AiService aiService;
   final FreeTranslationService freeTranslationService;
   final UpdateService updateService;
+  final VoiceRecognitionService voiceService;
 
   bool _isReady = false;
   bool _isSyncing = false;
@@ -122,17 +124,45 @@ class AppProvider extends ChangeNotifier {
     GoogleDriveSyncService? driveSyncService,
     TimerService? timerService,
     UpdateService? updateService,
-    this.autoSyncDebounceDuration = const Duration(seconds: 4),
-  })  : storage = storage ?? StorageRepository(),
-        aiService = aiService ?? AiService(),
-        freeTranslationService =
-            freeTranslationService ?? FreeTranslationService(),
-        nutritionService = nutritionService ?? NutritionService(aiService: aiService),
-        importerService = importerService ?? RecipeImporterService(aiService: aiService),
-        searchService = searchService ?? RecipeSearchService(),
-        driveSyncService = driveSyncService ?? GoogleDriveSyncService(),
-        timerService = timerService ?? TimerService(),
-        updateService = updateService ?? UpdateService();
+    VoiceRecognitionService? voiceService,
+    Duration autoSyncDebounceDuration = const Duration(seconds: 4),
+  })  : this._internal(
+          storage: storage ?? StorageRepository(),
+          aiService: aiService ?? AiService(),
+          freeTranslationService:
+              freeTranslationService ?? FreeTranslationService(),
+          nutritionService: nutritionService,
+          importerService: importerService,
+          searchService: searchService ?? RecipeSearchService(),
+          driveSyncService: driveSyncService ?? GoogleDriveSyncService(),
+          timerService: timerService ?? TimerService(),
+          updateService: updateService ?? UpdateService(),
+          voiceService: voiceService,
+          autoSyncDebounceDuration: autoSyncDebounceDuration,
+        );
+
+  AppProvider._internal({
+    required this.storage,
+    required this.aiService,
+    required this.freeTranslationService,
+    NutritionService? nutritionService,
+    RecipeImporterService? importerService,
+    required this.searchService,
+    required this.driveSyncService,
+    required this.timerService,
+    required this.updateService,
+    VoiceRecognitionService? voiceService,
+    required this.autoSyncDebounceDuration,
+  })  : nutritionService =
+            nutritionService ?? NutritionService(aiService: aiService),
+        importerService =
+            importerService ?? RecipeImporterService(aiService: aiService),
+        voiceService = voiceService ??
+            VoiceRecognitionService(
+              aiService: aiService,
+              importerService:
+                  importerService ?? RecipeImporterService(aiService: aiService),
+            );
 
   // ==================== ГЕТТЕРЫ ====================
 
@@ -564,6 +594,7 @@ class AppProvider extends ChangeNotifier {
     _recipesSaveDebounce?.cancel();
     _autoSyncDebounce?.cancel();
     timerService.dispose();
+    voiceService.dispose();
     super.dispose();
   }
 
@@ -1376,6 +1407,7 @@ class AppProvider extends ChangeNotifier {
         updated.recipeViewMode != _settings.recipeViewMode ||
         updated.measurementSystem != _settings.measurementSystem ||
         updated.homeFeedMode != _settings.homeFeedMode ||
+        updated.voiceRecognitionMode != _settings.voiceRecognitionMode ||
         updated.chefName != _settings.chefName ||
         updated.autoTranslateImports != _settings.autoTranslateImports ||
         updated.autoCalculateNutritionWithAi !=
@@ -1520,6 +1552,17 @@ class AppProvider extends ChangeNotifier {
     await updateSettings(
       _settings.copyWith(
         cookingMode: normalized,
+        settingsUpdatedAt: DateTime.now().toUtc(),
+      ),
+      syncToCloud: true,
+    );
+  }
+
+  Future<void> setVoiceRecognitionMode(VoiceRecognitionMode mode) async {
+    if (_settings.voiceRecognitionMode == mode) return;
+    await updateSettings(
+      _settings.copyWith(
+        voiceRecognitionMode: mode,
         settingsUpdatedAt: DateTime.now().toUtc(),
       ),
       syncToCloud: true,
@@ -1729,6 +1772,7 @@ class AppProvider extends ChangeNotifier {
         'recipeViewMode': _settings.recipeViewMode.name,
         'measurementSystem': _settings.measurementSystem.name,
         'homeFeedMode': _settings.homeFeedMode.name,
+        'voiceRecognitionMode': _settings.voiceRecognitionMode.name,
         if (_settings.chefName.isNotEmpty) 'chefName': _settings.chefName,
         if (_settings.settingsUpdatedAt != null)
           'settingsUpdatedAt':
@@ -2029,6 +2073,11 @@ class AppProvider extends ChangeNotifier {
               : null,
           homeFeedMode: safe['homeFeedMode'] != null
               ? HomeFeedMode.fromString(safe['homeFeedMode']?.toString())
+              : null,
+          voiceRecognitionMode: safe['voiceRecognitionMode'] != null
+              ? VoiceRecognitionMode.fromString(
+                  safe['voiceRecognitionMode']?.toString(),
+                )
               : null,
           chefName: safe['chefName']?.toString(),
           settingsUpdatedAt: remoteSettingsAt ?? payload.exportedAt,

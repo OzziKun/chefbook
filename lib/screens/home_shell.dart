@@ -14,6 +14,7 @@ import '../theme/chef_theme.dart';
 import '../widgets/active_timer_bar.dart';
 import '../widgets/chef_brand_logo.dart';
 import '../widgets/chef_drawer.dart';
+import '../widgets/voice_dictation_sheet.dart';
 import 'calendar_screen.dart';
 import 'categories_tags_screen.dart';
 import 'discover_screen.dart';
@@ -451,6 +452,8 @@ class _HomeShellState extends State<HomeShell> {
     final s = AppStrings.read(context);
     final cs = Theme.of(context).colorScheme;
     final sem = ChefSemanticColors.of(context);
+    final isVoicePro =
+        context.read<AppProvider>().settings.voiceRecognitionMode.isAiPro;
 
     return showModalBottomSheet<void>(
       context: context,
@@ -498,6 +501,22 @@ class _HomeShellState extends State<HomeShell> {
                           const RecipeEditorScreen(startAsPrep: true),
                     ),
                   );
+                },
+              ),
+              const SizedBox(height: 8),
+              _AddOptionTile(
+                icon: Icons.mic_rounded,
+                iconBg: isVoicePro ? cs.tertiaryContainer : cs.primaryContainer,
+                iconColor: isVoicePro
+                    ? cs.onTertiaryContainer
+                    : cs.onPrimaryContainer,
+                title: s.addVoiceRecipeTitle,
+                subtitle: isVoicePro
+                    ? s.addVoiceRecipeSubtitlePro
+                    : s.addVoiceRecipeSubtitleFree,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  VoiceDictationSheet.showForRecipe(context);
                 },
               ),
               const SizedBox(height: 8),

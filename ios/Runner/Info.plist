@@ -30,6 +30,10 @@
 	<string>ChefBook uses the camera to take photos of dishes and prep cards / ChefBook использует камеру для фото блюд и техкарт.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>ChefBook accesses your photo library to attach dish photos to recipes / ChefBook нужен доступ к галерее для прикрепления фото к рецептам.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ChefBook uses the microphone for voice recipe and note dictation / ChefBook использует микрофон для голосовой диктовки рецептов и заметок.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ChefBook uses speech recognition to turn your voice into structured recipes / ChefBook использует распознавание речи для превращения диктовки в рецепты.</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>https</string>

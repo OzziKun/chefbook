@@ -93,6 +93,20 @@ enum HomeFeedMode {
   }
 }
 
+enum VoiceRecognitionMode {
+  deviceFree,
+  aiPro;
+
+  bool get isAiPro => this == VoiceRecognitionMode.aiPro;
+
+  static VoiceRecognitionMode fromString(String? value) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    return normalized == 'aipro' || normalized == 'ai_pro'
+        ? VoiceRecognitionMode.aiPro
+        : VoiceRecognitionMode.deviceFree;
+  }
+}
+
 /// Настройки приложения ChefBook
 class AppSettings {
   static const String cookingModePro = 'pro';
@@ -122,6 +136,7 @@ class AppSettings {
   final RecipeViewMode recipeViewMode;
   final MeasurementSystem measurementSystem;
   final HomeFeedMode homeFeedMode;
+  final VoiceRecognitionMode voiceRecognitionMode;
   final String chefName;
   final DateTime? settingsUpdatedAt;
   final bool cookModeKeepScreenOn;
@@ -140,7 +155,7 @@ class AppSettings {
     this.aiProvider = AiProvider.gemini,
     this.aiApiKey = '',
     this.aiModel = 'gemini-3.5-flash-lite',
-    this.autoTranslateImports = true,
+    this.autoTranslateImports = false,
     this.autoCalculateNutritionWithAi = false,
     this.googleDriveFolderName = 'ChefBook',
     this.googleDriveUseAppData = false,
@@ -152,6 +167,7 @@ class AppSettings {
     RecipeViewMode? recipeViewMode,
     this.measurementSystem = MeasurementSystem.metric,
     this.homeFeedMode = HomeFeedMode.favorites,
+    this.voiceRecognitionMode = VoiceRecognitionMode.deviceFree,
     this.chefName = '',
     this.settingsUpdatedAt,
     this.cookModeKeepScreenOn = true,
@@ -218,6 +234,7 @@ class AppSettings {
     RecipeViewMode? recipeViewMode,
     MeasurementSystem? measurementSystem,
     HomeFeedMode? homeFeedMode,
+    VoiceRecognitionMode? voiceRecognitionMode,
     String? chefName,
     DateTime? settingsUpdatedAt,
     bool? cookModeKeepScreenOn,
@@ -263,6 +280,7 @@ class AppSettings {
       recipeViewMode: nextViewMode,
       measurementSystem: measurementSystem ?? this.measurementSystem,
       homeFeedMode: homeFeedMode ?? this.homeFeedMode,
+      voiceRecognitionMode: voiceRecognitionMode ?? this.voiceRecognitionMode,
       chefName: chefName ?? this.chefName,
       settingsUpdatedAt: settingsUpdatedAt ?? this.settingsUpdatedAt,
       cookModeKeepScreenOn: cookModeKeepScreenOn ?? this.cookModeKeepScreenOn,
@@ -306,6 +324,7 @@ class AppSettings {
         'recipeViewMode': recipeViewMode.name,
         'measurementSystem': measurementSystem.name,
         'homeFeedMode': homeFeedMode.name,
+        'voiceRecognitionMode': voiceRecognitionMode.name,
         if (chefName.isNotEmpty) 'chefName': chefName,
         if (settingsUpdatedAt != null)
           'settingsUpdatedAt': settingsUpdatedAt!.toUtc().toIso8601String(),
@@ -342,7 +361,7 @@ class AppSettings {
       aiProvider: provider,
       aiApiKey: json['aiApiKey']?.toString() ?? '',
       aiModel: aiModel,
-      autoTranslateImports: json['autoTranslateImports'] != false,
+      autoTranslateImports: json['autoTranslateImports'] == true,
       autoCalculateNutritionWithAi:
           json['autoCalculateNutritionWithAi'] == true,
       googleDriveFolderName:
@@ -359,6 +378,9 @@ class AppSettings {
         json['measurementSystem']?.toString(),
       ),
       homeFeedMode: HomeFeedMode.fromString(json['homeFeedMode']?.toString()),
+      voiceRecognitionMode: VoiceRecognitionMode.fromString(
+        json['voiceRecognitionMode']?.toString(),
+      ),
       chefName: json['chefName']?.toString() ?? '',
       settingsUpdatedAt: DateTime.tryParse(
         json['settingsUpdatedAt']?.toString() ?? '',

@@ -181,18 +181,29 @@ class FreeTranslationService {
     final titleIdx = addField(recipe.title);
     final descIdx = addField(recipe.description);
 
+    final sectionIdxByName = <String, int>{};
+    int addSection(String? sec) {
+      final s = sec?.trim() ?? '';
+      if (s.isEmpty) return -1;
+      return sectionIdxByName.putIfAbsent(s, () => addField(s));
+    }
+
     final ingNameIdx = <int>[];
     final ingNoteIdx = <int>[];
+    final ingSectionIdx = <int>[];
     for (final ing in recipe.ingredients) {
       ingNameIdx.add(addField(ing.name));
       ingNoteIdx.add(addField(ing.note));
+      ingSectionIdx.add(addSection(ing.section));
     }
 
     final stepTextIdx = <int>[];
     final stepTipIdx = <int>[];
+    final stepSectionIdx = <int>[];
     for (final step in recipe.steps) {
       stepTextIdx.add(addField(step.instruction));
       stepTipIdx.add(addField(step.tip));
+      stepSectionIdx.add(addSection(step.section));
     }
 
     if (texts.isEmpty) return recipe;
@@ -212,11 +223,15 @@ class FreeTranslationService {
       final nextNote = ingNoteIdx[i] >= 0
           ? pick(ingNoteIdx[i], ing.note ?? '')
           : ing.note;
+      final nextSection = ingSectionIdx[i] >= 0
+          ? pick(ingSectionIdx[i], ing.section ?? '')
+          : ing.section;
       nextIngredients.add(
         ing.copyWith(
           name: nextName,
           unit: UnitConverterService.localizeUnit(ing.unit, target),
           note: nextNote,
+          section: nextSection,
         ),
       );
     }
@@ -228,10 +243,14 @@ class FreeTranslationService {
       final nextTip = stepTipIdx[i] >= 0
           ? pick(stepTipIdx[i], step.tip ?? '')
           : step.tip;
+      final nextSection = stepSectionIdx[i] >= 0
+          ? pick(stepSectionIdx[i], step.section ?? '')
+          : step.section;
       nextSteps.add(
         step.copyWith(
           instruction: nextInstruction,
           tip: nextTip,
+          section: nextSection,
         ),
       );
     }

@@ -7,6 +7,7 @@ import '../models/chef_note.dart';
 import '../providers/app_provider.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/voice_dictation_sheet.dart';
 
 /// Блокнот заметок шефа (пропорции, температуры, поставщики, идеи меню)
 class NotesScreen extends StatefulWidget {
@@ -294,11 +295,31 @@ class _NotesScreenState extends State<NotesScreen> {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        existing == null ? s.newNote : s.editNote,
-                        style: Theme.of(ctx).textTheme.titleLarge,
+                      Expanded(
+                        child: Text(
+                          existing == null ? s.newNote : s.editNote,
+                          style: Theme.of(ctx).textTheme.titleLarge,
+                        ),
                       ),
-                      const Spacer(),
+                      IconButton(
+                        tooltip: s.dictateNoteTooltip,
+                        icon: const Icon(Icons.mic_rounded),
+                        onPressed: () async {
+                          final dictated = await VoiceDictationSheet.showForText(
+                            ctx,
+                            title: s.dictateNoteTooltip,
+                          );
+                          if (!ctx.mounted ||
+                              dictated == null ||
+                              dictated.trim().isEmpty) {
+                            return;
+                          }
+                          final existingText = contentCtrl.text.trim();
+                          contentCtrl.text = existingText.isEmpty
+                              ? dictated.trim()
+                              : '$existingText\n${dictated.trim()}';
+                        },
+                      ),
                       IconButton(
                         tooltip: isPinned ? s.unpin : s.pin,
                         icon: Icon(

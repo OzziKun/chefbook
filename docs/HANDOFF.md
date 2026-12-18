@@ -32,6 +32,7 @@
 - *(Empty — collect feedback from testers and `Feedback` sheet tab before starting next release.)*
 
 ## Long-Term Roadmap (Future Versions & ChefBook Pro)
+- **ChefBook Pro Paywall Split (v2.0+):** Move **ALL AI features** into the paid **ChefBook Pro** tier — including AI Voice Recognition & Smart Structuring (keeping device STT + local parsing Free), AI URL/text import fallback, AI auto-translation, AI nutrition estimation, AI receipt/invoice OCR, and AI dish photos. Keep open for APK BYOK testing in `v1.4.2` until `v2.0`.
 - **Desktop / Web "Chef Expert" Mode:** Left resizable tree (`Books` -> `Dishes` & `Preps`), right dense TTK table (`Gross / Loss % / Net`) + bottom tabs (`Steps`, `Photo/Notes`, `TTK Print`), toggleable with card view on wide screens.
 - **TTK Print / PDF Export:** Clean A4 kitchen station sheet.
 - **Costing / Foodcost via Receipt & Invoice Photo:** Snap photo of supplier invoice or store receipt -> AI parses items, units, prices -> auto-updates ingredient prices and recalculates prep/dish cost.
