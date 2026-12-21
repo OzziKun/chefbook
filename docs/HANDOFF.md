@@ -3,24 +3,22 @@
 > Compact source of truth for starting a fresh chat with minimal token usage. Keep under 120 lines. Never store secrets here.
 
 ## Current Release
-- **Version:** `v2.0.0` (build `12`), branch `main`
-- **Android APK (signed arm64):** `ChefBook-v2.0.0-arm64.apk` (`23.6 MB` / `23 639 527` bytes)
-  - Drive File ID: `1HCgosmXbyYq11kujyPjdEmKsu4FUcrwi`
-  - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
+- **Version:** `v2.0.1` (build `13`), branch `main`
+- **Android APK (signed arm64, CI run `50903983804`):** `ChefBook-v2.0.1-arm64.apk` (`23.7 MB` / `23 705 143` bytes)
+  - Drive File ID: `1m3o6YfQ8CJoPeJfSeLXdflMtw1oSbZHs`
+  - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8` (v2 signing block verified)
+- **iOS IPA (macOS Cloud):** CI run `50903988282` (success)
 - **Web PWA, `/start/` & `/r/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form, serverless viral cards at `https://ozzikun.github.io/chefbook/r/#r=...`)
-- **Tests:** `flutter analyze` (0 issues), `flutter test` (120/120 passing), `flutter build web --release --base-href /chefbook/` succeeded (Wasm dry-run green)
-- **Shipped in `v2.0.0`:**
-  - Consumer-first **`Home` default** (`cookingModeHome` in `AppSettings`) + **5 free AI trial credits** (`freeAiCreditsRemaining`, `isChefBookPro`, `hasProAiAccess`, `consumeFreeAiCreditIfNeeded()`).
-  - **Sync fixes (`v1.4.3` #1 & #2):** fixed `seedEpoch` (`2024-01-01`) + `isUntouchedSeedPayload()` replacing untouched demos on fresh-install cloud sync (`lastSyncAt == null`), and `_localMutationEpoch` re-merge guard preventing mid-sync deletion resurrection.
-  - **Compact `RecipeEditorScreen` (`v1.4.3` #3):** single `Change cover` button + cover options sheet (online search, AI Studio, gallery, camera, chef label, URL, gradients), 1-row horizontal Book chips, collapsible `Categories & tags` bottom sheet with live search, inline `+ Category` / `+ Tag`, and book-scoped grouping.
-  - **Hybrid Online Photo Search (`v1.4.3` #4):** Cloudflare Worker `/photos` (`1000.menu` + optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) + `Wikimedia Commons` + `TheMealDB` in `RecipeSearchService.searchDishPhotos` & `OnlinePhotoSearchSheet`.
-  - **Social Video Import & Photo Scanner:** `/social` Worker endpoint + `TikTok` oEmbed, `YouTube Shorts` oEmbed/`shortDescription`, `Instagram Reels` OG extraction; `ImportSearchScreen` expanded to 4 tabs (`Tab 3: Photo scan`, 1–3 photos via `AiService.extractRecipeFromImages`).
-  - **Native TTS & Hands-Free AI Cook Mode:** `speak`/`stopSpeaking` on `VoicePlatformAdapter` (Android `TextToSpeech`, iOS `AVSpeechSynthesizer`, Web `speechSynthesis`), `HandsFreeCommandParser` (RU/EN instant commands `$0`), `HandsFreeCookService` (offline scaled Q&A + AI Chef), and `HandsFreeCookScreen` (WakeLock, 68px nav buttons, Finish Dish card).
-  - **AI Food Photo Studio (Before/After):** `StudioFoodFilterEngine` (4 presets + PNG export via `dart:ui`), `AiService.enhanceDishPhotoStudio` (`gemini-2.5-flash-image` + Vision grading fallback), `FoodPhotoStudioSheet` with drag Before/After slider.
-  - **«ИЗИ, лови!» Viral Sharing:** `ViralShareCodec` (`#r=<base64url>`), serverless interactive web card (`web/r/index.html`, `styles.css`, `app.js`), `ViralRecipeShareSheet` (9:16 Stories / 4:5 Post PNG + live link + copy), `exportBinaryImageOrShare`, and `HomeShell` web/share viral link auto-import.
+- **Tests:** `node --check proxy/cloudflare-worker/worker.js` OK, `flutter analyze` (0 issues), `flutter test` (130/130 passing)
+- **Shipped in `v2.0.1`:**
+  - **Built-in Trial AI Proxy (`POST /ai/gemini`):** Cloudflare Worker forwards Gemini requests using `env.GEMINI_API_KEY` (optional revocable `env.CHEFBOOK_CLIENT_KEY` / `X-ChefBook-Client: chefbook-v2-beta`). Users without a personal key get 5 free AI credits with live `AiCreditsBadge` across Photo Scan, AI Studio, Voice Dictation, Hands-Free Cook, and Nutrition lookup, plus a **Reset** button (`reset_ai_credits_btn`) in Settings for testing.
+  - **TikTok / YouTube Shorts / Instagram Reels import fixes:** TikTok parses `__UNIVERSAL_DATA_FOR_REHYDRATION__` (`contents[].desc`, `imagePost`, cover, `SIGI_STATE` fallback, desktop Chrome UA on native); YouTube Shorts filters platform slogan placeholders and refuses empty-caption imports; Instagram adds `instagram.com/share/` + `/embed/captioned/` fallback; `IngredientParser` supports `-300 мл` (no space) and `чл`/`стл` without dots; URL extraction from share text and trailing `#hashtag` stripping.
+  - **Hands-Free Cook Mode fixes:** Eliminated the 600ms self-killing `SpeechRecognizer` loop (`notifyStopped = false` in `MainActivity.kt` + cancel `_restartMicTimer` on `listening == true`), added `EXTRA_CALLING_PACKAGE`, `UtteranceProgressListener` (`speakingStateStream`), visible STT error feedback, bare wake-word acknowledgement (`«Шеф»` → `«Слушаю»`), and wake-prefixed local commands (`«Шеф, дальше»`, `«Шеф, таймер 5 минут»`).
+- **Previously shipped in `v2.0.0`:** Consumer-first `Home` default, sync fixes (`seedEpoch`, `_localMutationEpoch`), compact `RecipeEditorScreen`, hybrid online photo search, native TTS + Hands-Free AI Cook Mode, AI Food Photo Studio (Before/After), «ИЗИ, лови!» viral sharing.
 
 ## Stable IDs & Constants
 - **GitHub:** `OzziKun/chefbook` (push via feature branch + PR; direct push to `main` is blocked by proxy)
+- **Android signing secrets:** stored in GitHub Actions secrets (`ANDROID_KEYSTORE_*`), built via `android-build.yml`
 - **Public Drive Release Folder (APK + `version.json` ONLY):** `1u3rXcg1AJzakplvBuhr5j613ItZSTlIE`
 - **Drive `version.json` File ID:** `1iqD9yt1YIdxGAKb3y0F36xBXM_F3HT6f`
 - **Tester Feedback Sheet (`ChefBook — Тестировщики`, read `Feedback` tab ONLY, never `Лист1`):** `1xhveK-k06kIXmbkQNBHxRAUIy6sY3Y_aq0Ot619QlbE`
@@ -31,8 +29,9 @@
   `185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com`
 
 ## Pending Next Steps
-- **Optional Cloudflare Worker redeploy:** deploy updated `proxy/cloudflare-worker/worker.js` (`wrangler deploy`) to activate `/photos` (with optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) and `/social` proxy endpoints on Web PWA.
-- **v2.5+ Chef OS Pro & B2B Teams (see `docs/roadmap/CHEFBOOK_MASTER_VISION.md`):** Invoice OCR + auto-foodcost, TTK PDF print, prepaid Restaurant Balance (`~$19–25/mo` base with 3 Chef seats + `$3/cook/mo` via web portal `chefbook.app/team`), station-scoped access, disabled sharing + `FLAG_SECURE` + dynamic watermark, cross-station black-box `П/Ф`, 24h encrypted offline cache separated from personal Google Drive, and Station Tablet Kiosk mode.
+- **Cloudflare Worker deploy:** user needs to paste updated `proxy/cloudflare-worker/worker.js` into `chefbook-search-proxy`, add Secret `GEMINI_API_KEY` (and optionally `CHEFBOOK_CLIENT_KEY = chefbook-v2-beta`), and verify `/health` shows `"version": "2.0.1"` and `"aiProxyConfigured": true`.
+- **v2.1.0 Ideas collected:** Shopping List **"My Purchases" + Receipt Photo Scanner** (auto-price per kg/l/pcs + auto-create missing products with AI macros in product DB → auto recipe foodcost) and optional **DeepSeek / Qwen / Custom OpenAI-compatible** providers in Settings.
+- **v2.5+ Chef OS Pro & B2B Teams (see `docs/roadmap/CHEFBOOK_MASTER_VISION.md`).**
 - **Google Play Store Prep:** `/privacy/` page, Play build flag disabling in-app APK updater, `.aab` build, Play App Signing SHA-1, OAuth Production verification, 14-day closed test.
 
 ## Working Agreements
