@@ -420,6 +420,9 @@ class _WebVoicePlatformAdapter implements VoicePlatformAdapter {
   }
 
   @override
+  Stream<bool> get speakingStateStream => const Stream.empty();
+
+  @override
   Future<void> speak(String text, {required String localeId}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _disposed) return;

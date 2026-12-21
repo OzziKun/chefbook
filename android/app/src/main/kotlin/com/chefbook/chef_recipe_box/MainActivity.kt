@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -161,6 +162,32 @@ class MainActivity : FlutterActivity() {
             tts = TextToSpeech(this) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
                 if (ttsReady) {
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            runOnUiThread {
+                                voiceChannel?.invokeMethod("onTtsState", true)
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            runOnUiThread {
+                                voiceChannel?.invokeMethod("onTtsState", false)
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            runOnUiThread {
+                                voiceChannel?.invokeMethod("onTtsState", false)
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            runOnUiThread {
+                                voiceChannel?.invokeMethod("onTtsState", false)
+                            }
+                        }
+                    })
                     val pending = pendingTtsText
                     pendingTtsText = null
                     if (!pending.isNullOrEmpty()) {
@@ -212,7 +239,7 @@ class MainActivity : FlutterActivity() {
         runOnUiThread {
             try {
                 cancelAudioRecording()
-                stopSpeechRecognition(cancel = true)
+                stopSpeechRecognition(cancel = true, notifyStopped = false)
 
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
                 speechRecognizer = recognizer
@@ -275,6 +302,7 @@ class MainActivity : FlutterActivity() {
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                         RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                     )
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeId)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeId)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -298,7 +326,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun stopSpeechRecognition(cancel: Boolean) {
+    private fun stopSpeechRecognition(cancel: Boolean, notifyStopped: Boolean = true) {
         runOnUiThread {
             val recognizer = speechRecognizer
             if (recognizer != null) {
@@ -314,7 +342,7 @@ class MainActivity : FlutterActivity() {
                     cleanupSpeechRecognizer()
                 }
             }
-            if (cancel) {
+            if (cancel && notifyStopped) {
                 voiceChannel?.invokeMethod("onListeningState", false)
             }
         }

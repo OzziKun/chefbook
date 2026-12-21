@@ -6,10 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
 import '../models/recipe.dart';
 import '../providers/app_provider.dart';
 import '../theme/chef_theme.dart';
 import '../utils/studio_food_filter_engine.dart';
+import 'ai_credits_badge.dart';
 import 'viral_recipe_share_sheet.dart';
 
 /// Студия обработки фото готового блюда («До / После»):
@@ -111,6 +113,14 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
 
   Future<void> _enhanceWithAi(AppProvider provider, AppStrings s) async {
     if (_sourceBytes == null || _isEnhancing) return;
+    if (!provider.settings.hasEffectiveAiAccess) {
+      setState(() {
+        _studioNote = s.isEn
+            ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset counter in Settings or add your own API key.'
+            : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой ключ.';
+      });
+      return;
+    }
     setState(() {
       _isEnhancing = true;
       _studioNote = null;
@@ -121,6 +131,12 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
       settings: provider.settings,
     );
     if (!mounted) return;
+    final succeeded =
+        res.generatedImageBytes != null || res.suggestedGrade != null;
+    if (succeeded) {
+      await provider.consumeFreeAiCreditIfNeeded();
+      if (!mounted) return;
+    }
     setState(() {
       _isEnhancing = false;
       if (res.generatedImageBytes != null) {
@@ -331,6 +347,16 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                         ),
                       ],
                     ),
+                    if (provider.settings.isUsingTrialAiCredits) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: AiCreditsBadge(
+                          settings: provider.settings,
+                          compact: true,
+                        ),
+                      ),
+                    ],
                     if (_studioNote != null && _studioNote!.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Container(

@@ -13,6 +13,7 @@ import '../screens/settings_screen.dart';
 import '../services/voice_platform_adapter.dart';
 import '../services/voice_recognition_service.dart';
 import '../theme/chef_theme.dart';
+import 'ai_credits_badge.dart';
 
 /// Двухрежимный лист голосовой диктовки (Free нативное STT + AI Pro аудио)
 class VoiceDictationSheet extends StatefulWidget {
@@ -172,8 +173,9 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
       return;
     }
 
-    final useAiAudio =
-        _mode.isAiPro && settings.hasAiKey && caps.audioRecordingAvailable;
+    final useAiAudio = _mode.isAiPro &&
+        settings.hasEffectiveAiAccess &&
+        caps.audioRecordingAvailable;
     final canSpeech = caps.speechAvailable;
 
     if (!useAiAudio && !canSpeech) {
@@ -242,6 +244,11 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
           settings: effectiveSettings,
         );
         if (!mounted) return;
+        if (parsed.effectiveMode == VoiceRecognitionMode.aiPro &&
+            parsed.recipe != null) {
+          await provider.consumeFreeAiCreditIfNeeded();
+          if (!mounted) return;
+        }
         setState(() {
           _isProcessing = false;
           if (parsed.rawTranscript.isNotEmpty) {
@@ -258,6 +265,10 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
         if (!mounted) return;
         final existing = _transcriptCtrl.text.trim();
         final nextPiece = (res.text ?? '').trim();
+        if (nextPiece.isNotEmpty) {
+          await provider.consumeFreeAiCreditIfNeeded();
+          if (!mounted) return;
+        }
         setState(() {
           _isProcessing = false;
           if (nextPiece.isNotEmpty) {
@@ -295,6 +306,11 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
       modeOverride: _mode,
     );
     if (!mounted) return;
+    if (parsed.effectiveMode == VoiceRecognitionMode.aiPro &&
+        parsed.recipe != null) {
+      await provider.consumeFreeAiCreditIfNeeded();
+      if (!mounted) return;
+    }
     setState(() {
       _isProcessing = false;
       _parseResult = parsed;
@@ -423,8 +439,22 @@ class _VoiceDictationSheetState extends State<VoiceDictationSheet> {
                         });
                       },
               ),
-              if (_mode.isAiPro && !settings.hasAiKey) ...[
+              if (_mode.isAiPro && settings.isUsingTrialAiCredits) ...[
                 const SizedBox(height: 10),
+                AiCreditsBadge(
+                  settings: settings,
+                  compact: true,
+                  onOpenSettings: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SettingsScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ],
+              if (_mode.isAiPro && !settings.hasEffectiveAiAccess) ...[
+                const SizedBox(height: 6),
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(

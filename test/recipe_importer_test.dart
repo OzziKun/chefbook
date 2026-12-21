@@ -369,10 +369,10 @@ void main() {
 
       final importer = RecipeImporterService(client: mockClient);
 
-      // 1) Without AI key -> succeeds with English recipe and flags needsAiKeyForTranslation
+      // 1) Without AI key or trial credits -> succeeds with English recipe and flags needsAiKeyForTranslation
       final noKeyResult = await importer.importFromUrl(
         url: 'https://en.example.com/steak',
-        settings: const AppSettings(),
+        settings: const AppSettings(freeAiCreditsRemaining: 0),
         translateToRussian: true,
       );
       expect(noKeyResult.isSuccess, isTrue);

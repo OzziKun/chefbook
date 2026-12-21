@@ -11,6 +11,7 @@ enum HandsFreeCommandType {
   startTimer,
   stopAll,
   finishCooking,
+  wakeAck,
   askChef,
   unknown,
 }
@@ -43,16 +44,44 @@ abstract final class HandsFreeCommandParser {
 
     final lower = trimmed.toLowerCase().replaceAll('ё', 'е');
 
-    // 1. Явное обращение к шефу или вопрос → передаём в askChef
+    // 0. Одиночное обращение «Шеф» / «Эй, шеф» / «Chef» → отклик «Слушаю!»
+    if (RegExp(
+      r'^(?:(?:эй|hey|окей|ok)[,!\s]+)?(?:шеф|помощник|chef)[,!.\s]*$',
+      caseSensitive: false,
+    ).hasMatch(lower)) {
+      return HandsFreeCommand(
+        type: HandsFreeCommandType.wakeAck,
+        rawText: trimmed,
+      );
+    }
+
+    // 1. Обращение к шефу с хвостом → сначала проверяем локальную команду, иначе askChef
     final wakeMatch = RegExp(
-      r'^(?:эй\s+|hey\s+|окей\s+|ok\s+)?(?:шеф|помощник|chef)[,:\s]+(.+)$',
+      r'^(?:(?:эй|hey|окей|ok)[,!\s]+)?(?:шеф|помощник|chef)[,:\s]+(.+)$',
       caseSensitive: false,
     ).firstMatch(lower);
     if (wakeMatch != null) {
-      final q = trimmed.substring(trimmed.length - wakeMatch.group(1)!.length).trim();
+      final q = trimmed
+          .substring(trimmed.length - wakeMatch.group(1)!.length)
+          .trim();
+      if (q.isEmpty) {
+        return HandsFreeCommand(
+          type: HandsFreeCommandType.wakeAck,
+          rawText: trimmed,
+        );
+      }
+      final tailCmd = parse(q);
+      if (tailCmd.type == HandsFreeCommandType.nextStep ||
+          tailCmd.type == HandsFreeCommandType.previousStep ||
+          tailCmd.type == HandsFreeCommandType.repeatStep ||
+          tailCmd.type == HandsFreeCommandType.startTimer ||
+          tailCmd.type == HandsFreeCommandType.stopAll ||
+          tailCmd.type == HandsFreeCommandType.finishCooking) {
+        return tailCmd;
+      }
       return HandsFreeCommand(
         type: HandsFreeCommandType.askChef,
-        question: q.isEmpty ? trimmed : q,
+        question: q,
         rawText: trimmed,
       );
     }
@@ -188,7 +217,7 @@ class HandsFreeCookService {
       return (answer: localMatch, usedAi: false);
     }
 
-    if (settings.hasAiKey) {
+    if (settings.hasEffectiveAiAccess) {
       final aiRes = await _aiService.askChefDuringCooking(
         recipe: recipe,
         currentStepIndex: currentStepIndex,
@@ -211,11 +240,17 @@ class HandsFreeCookService {
     final stepHint = recipe.steps.isNotEmpty
         ? recipe.steps[safeIdx].instruction
         : '';
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
+      final exhausted = settings.isUsingTrialAiCredits &&
+          settings.freeAiCreditsRemaining <= 0;
       return (
-        answer: isEn
-            ? 'Add an AI key in Settings for smart cooking tips. Current step: $stepHint'
-            : 'Добавьте AI-ключ в Настройках для умных советов шефа. Текущий шаг: $stepHint',
+        answer: exhausted
+            ? (isEn
+                ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset counter in Settings or add your own key. Current step: $stepHint'
+                : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой ключ. Текущий шаг: $stepHint')
+            : (isEn
+                ? 'Add an AI key in Settings for smart cooking tips. Current step: $stepHint'
+                : 'Добавьте AI-ключ в Настройках для умных советов шефа. Текущий шаг: $stepHint'),
         usedAi: false,
       );
     }

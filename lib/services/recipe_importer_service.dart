@@ -132,26 +132,48 @@ class RecipeImporterService {
           normalizedUrl,
           searchProxyUrl: settings.searchProxyUrl,
         );
-        final combinedText = [
-          if (social.title.trim().isNotEmpty) social.title.trim(),
-          if (social.caption.trim().isNotEmpty &&
-              social.caption.trim() != social.title.trim())
-            social.caption.trim(),
-        ].join('\n\n').trim();
+        final rawTitle = social.title.trim();
+        final rawCaption = social.caption.trim();
+        final cleanTitle = isSocialPlaceholderText(rawTitle) ? '' : rawTitle;
+        final cleanCaption = isSocialPlaceholderText(rawCaption)
+            ? ''
+            : stripTrailingHashtagLines(rawCaption);
 
-        if (combinedText.isEmpty) {
+        if (cleanCaption.isEmpty) {
           return RecipeImportResult(
             progressSteps: stepsLog,
             error: settings.isEnglish
-                ? 'Could not read recipe text from this video link (login wall or recipe is spoken in audio). Paste the caption, scan a screenshot, or dictate it with Voice.'
-                : 'Не удалось прочитать текст рецепта из этого видео (возможно, закрытый профиль или рецепт проговорён голосом). Вставьте описание, загрузите скриншот во вкладке «По фото» или надиктуйте голосом.',
+                ? 'Could not find recipe text in this video description (empty description, login wall, or recipe is spoken in audio). Paste the caption, scan a screenshot in "Photo", or dictate it with Voice.'
+                : 'В описании этого видео не найден текст рецепта (описание пустое, закрытый профиль или рецепт проговорён голосом). Вставьте описание, загрузите скриншот во вкладке «По фото» или надиктуйте голосом.',
           );
         }
 
+        final combinedText = [
+          if (cleanTitle.isNotEmpty &&
+              !cleanCaption.toLowerCase().startsWith(cleanTitle.toLowerCase()))
+            cleanTitle,
+          cleanCaption,
+        ].join('\n\n').trim();
+
+        final localDraft = parsePlainTextToRecipe(combinedText).copyWith(
+          sourceUrl: normalizedUrl,
+          photoUrl: social.thumbnailUrl,
+          isImported: true,
+        );
+        final localIncomplete =
+            localDraft.ingredients.isEmpty || localDraft.steps.isEmpty;
+        final shouldUseAi = settings.hasAiKey ||
+            (settings.hasEffectiveAiAccess &&
+                (effectiveLocale != null || localIncomplete));
+
         Recipe? draft;
         var usedAi = false;
-        if (settings.hasAiKey) {
-          log('Структурирование рецепта из соцсети через ${settings.aiProvider.label}...');
+        if (shouldUseAi) {
+          log(
+            settings.hasAiKey
+                ? 'Структурирование рецепта из соцсети через ${settings.aiProvider.label}...'
+                : 'Структурирование рецепта из соцсети через встроенный ИИ ChefBook...',
+          );
           draft = await _aiService.extractOrTranslateRecipe(
             rawContent: combinedText,
             settings: settings,
@@ -162,11 +184,7 @@ class RecipeImporterService {
           );
           if (draft != null) usedAi = true;
         }
-        draft ??= parsePlainTextToRecipe(combinedText).copyWith(
-          sourceUrl: normalizedUrl,
-          photoUrl: social.thumbnailUrl,
-          isImported: true,
-        );
+        draft ??= localDraft;
         return RecipeImportResult(
           recipe: draft.copyWith(
             sourceUrl: draft.sourceUrl ?? normalizedUrl,
@@ -211,8 +229,12 @@ class RecipeImporterService {
           draft == null || draft.ingredients.isEmpty || draft.steps.isEmpty;
 
       if (isIncomplete) {
-        if (settings.hasAiKey) {
-          log('Подключение AI-парсера (${settings.aiProvider.label})...');
+        if (settings.hasEffectiveAiAccess) {
+          log(
+            settings.hasAiKey
+                ? 'Подключение AI-парсера (${settings.aiProvider.label})...'
+                : 'Подключение встроенного ИИ ChefBook...',
+          );
           final cleanText = await _stripHtmlOffMainThread(htmlContent);
           final aiDraft = await _aiService.extractOrTranslateRecipe(
             rawContent: cleanText,
@@ -229,15 +251,18 @@ class RecipeImporterService {
             log('AI успешно извлёк техкарту');
           }
         } else {
-          log('Локальный парсер не нашёл полную разметку (AI-ключ не задан)');
+          log('Локальный парсер не нашёл полную разметку (AI недоступен)');
         }
       } else if (effectiveLocale != null &&
           UnitConverterService.needsTranslation(draft, effectiveLocale)) {
-        if (settings.hasAiKey) {
+        if (settings.hasEffectiveAiAccess) {
+          final label = settings.hasAiKey
+              ? settings.aiProvider.label
+              : 'ChefBook AI';
           log(
             effectiveLocale == 'en'
-                ? 'Translating recipe to English via ${settings.aiProvider.label}...'
-                : 'Перевод рецепта на русский через ${settings.aiProvider.label}...',
+                ? 'Translating recipe to English via $label...'
+                : 'Перевод рецепта на русский через $label...',
           );
           final translatedDraft = await _aiService.translateRecipe(
             recipe: draft,
@@ -319,8 +344,24 @@ class RecipeImporterService {
         return const RecipeImportResult(error: 'Вставьте текст рецепта');
       }
 
-      if (settings.hasAiKey) {
-        log('Разбор текста через ${settings.aiProvider.label}...');
+      final localRecipe = parsePlainTextToRecipe(trimmed);
+      final localIncomplete =
+          localRecipe.ingredients.isEmpty || localRecipe.steps.isEmpty;
+      final shouldUseAi = settings.hasAiKey ||
+          (settings.hasEffectiveAiAccess &&
+              (localIncomplete ||
+                  (effectiveLocale != null &&
+                      UnitConverterService.needsTranslation(
+                        localRecipe,
+                        effectiveLocale,
+                      ))));
+
+      if (shouldUseAi) {
+        log(
+          settings.hasAiKey
+              ? 'Разбор текста через ${settings.aiProvider.label}...'
+              : 'Разбор текста через встроенный ИИ ChefBook...',
+        );
         final aiRecipe = await _aiService.extractOrTranslateRecipe(
           rawContent: trimmed,
           settings: settings,
@@ -340,12 +381,11 @@ class RecipeImporterService {
       }
 
       log('Локальный эвристический разбор текста...');
-      final localRecipe = parsePlainTextToRecipe(trimmed);
       return RecipeImportResult(
         recipe: localRecipe,
         progressSteps: stepsLog,
         needsAiKeyForTranslation: effectiveLocale != null &&
-            !settings.hasAiKey &&
+            !settings.hasEffectiveAiAccess &&
             UnitConverterService.needsTranslation(localRecipe, effectiveLocale),
       );
     } catch (e) {
@@ -363,9 +403,12 @@ class RecipeImporterService {
     String? searchProxyUrl,
     bool isWebOverride = kIsWeb,
   }) async {
-    const headers = {
+    final headers = <String, String>{
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+      if (!isWebOverride)
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     };
 
     final cleanProxy = _normalizeProxyBase(searchProxyUrl);
@@ -483,10 +526,11 @@ class RecipeImporterService {
   /// Эвристический парсер обычного текста рецепта (без сети и без AI)
   Recipe parsePlainTextToRecipe(String text) {
     final now = DateTime.now().toUtc();
+    final pureHashtags = RegExp(r'^(?:#[\p{L}\p{N}_]+\s*)+$', unicode: true);
     final lines = text
         .split(RegExp(r'\r?\n'))
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
+        .where((l) => l.isNotEmpty && !pureHashtags.hasMatch(l))
         .toList();
 
     final title = lines.isNotEmpty ? lines.first : 'Новый рецепт';
@@ -1500,7 +1544,12 @@ class RecipeImporterService {
   String? _normalizeUrl(String raw) {
     var trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    final embedded = RegExp(r'https?://\S+', caseSensitive: false)
+        .firstMatch(trimmed);
+    if (embedded != null) {
+      trimmed = embedded.group(0)!;
+      trimmed = trimmed.replaceAll(RegExp(r'''[.,)!»"']+$'''), '');
+    } else if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       trimmed = 'https://$trimmed';
     }
     final uri = Uri.tryParse(trimmed);
@@ -1520,9 +1569,13 @@ class RecipeImporterService {
     final lower = url.toLowerCase();
     return lower.contains('tiktok.com') ||
         lower.contains('vm.tiktok.com') ||
+        lower.contains('vt.tiktok.com') ||
+        lower.contains('m.tiktok.com') ||
         lower.contains('instagram.com/reel') ||
         lower.contains('instagram.com/p/') ||
         lower.contains('instagram.com/tv/') ||
+        lower.contains('instagram.com/share/') ||
+        lower.contains('instagr.am/') ||
         lower.contains('youtube.com/shorts') ||
         lower.contains('youtube.com/watch') ||
         lower.contains('youtu.be/') ||
@@ -1530,6 +1583,165 @@ class RecipeImporterService {
         lower.contains('vkvideo.ru') ||
         lower.contains('pinterest.') ||
         lower.contains('pin.it');
+  }
+
+  /// Отсекает стандартные заглушки/слоганы соцсетей (YouTube, TikTok, Instagram).
+  static bool isSocialPlaceholderText(String? raw) {
+    final s = (raw ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (s.isEmpty) return true;
+    const exact = {
+      'youtube',
+      'tiktok',
+      'tiktok - make your day',
+      'instagram',
+      'login • instagram',
+      'login • instagram.',
+      'войти • instagram',
+    };
+    if (exact.contains(s)) return true;
+    return s.contains('смотрите любимые видео') ||
+        s.contains('слушайте любимые песни') ||
+        s.contains('enjoy the videos and music you love') ||
+        s.contains('share them all with friends') ||
+        s.contains('upload original content');
+  }
+
+  /// Удаляет хвостовые строки, состоящие исключительно из #хештегов.
+  static String stripTrailingHashtagLines(String raw) {
+    final lines = raw.split(RegExp(r'\r?\n')).toList();
+    final pureTags = RegExp(r'^(?:#[\p{L}\p{N}_]+\s*)+$', unicode: true);
+    while (lines.isNotEmpty) {
+      final trimmed = lines.last.trim();
+      if (trimmed.isEmpty || pureTags.hasMatch(trimmed)) {
+        lines.removeLast();
+      } else {
+        break;
+      }
+    }
+    return lines.join('\n').trim();
+  }
+
+  /// Разбор JSON `__UNIVERSAL_DATA_FOR_REHYDRATION__` или `SIGI_STATE` со страницы TikTok.
+  static ({String title, String caption, String? thumbnailUrl, String? authorName})?
+      parseTikTokHtmlStatic(String html) {
+    String title = '';
+    String caption = '';
+    String? thumbnailUrl;
+    String? authorName;
+
+    void applyItem(dynamic item, dynamic shareMeta) {
+      if (item is! Map) return;
+      final contents = item['contents'];
+      if (contents is List && contents.isNotEmpty) {
+        final buf = <String>[];
+        for (final entry in contents) {
+          if (entry is Map) {
+            buf.add(entry['desc']?.toString() ?? '');
+          }
+        }
+        caption = buf.join('\n').trim();
+      }
+      if (caption.isEmpty) {
+        caption = item['desc']?.toString().trim() ?? '';
+      }
+      if (caption.isEmpty && shareMeta is Map) {
+        caption = shareMeta['desc']?.toString().trim() ?? '';
+      }
+      final imagePost = item['imagePost'];
+      if (imagePost is Map) {
+        final ipTitle = imagePost['title']?.toString().trim() ?? '';
+        if (ipTitle.isNotEmpty && !caption.startsWith(ipTitle)) {
+          title = ipTitle;
+        }
+        final cover = imagePost['cover'];
+        if (cover is Map) {
+          final imgUrl = cover['imageURL'];
+          if (imgUrl is Map) {
+            final urlList = imgUrl['urlList'];
+            if (urlList is List && urlList.isNotEmpty) {
+              final first = urlList.first?.toString().trim();
+              if (first != null && first.startsWith('http')) {
+                thumbnailUrl = first;
+              }
+            }
+          }
+        }
+      }
+      final author = item['author'];
+      if (author is Map) {
+        final nick = author['nickname']?.toString().trim() ?? '';
+        final uniq = author['uniqueId']?.toString().trim() ?? '';
+        if (nick.isNotEmpty) {
+          authorName = nick;
+        } else if (uniq.isNotEmpty) {
+          authorName = uniq;
+        }
+      }
+      final video = item['video'];
+      if (video is Map && thumbnailUrl == null) {
+        final cov = video['cover']?.toString().trim();
+        final origin = video['originCover']?.toString().trim();
+        if (cov != null && cov.startsWith('http')) {
+          thumbnailUrl = cov;
+        } else if (origin != null && origin.startsWith('http')) {
+          thumbnailUrl = origin;
+        }
+      }
+      if (caption.isEmpty && shareMeta is Map) {
+        final st = shareMeta['title']?.toString().trim() ?? '';
+        if (st.isNotEmpty && !isSocialPlaceholderText(st)) {
+          title = title.isEmpty ? st : title;
+        }
+      }
+      caption = stripTrailingHashtagLines(caption);
+      if (isSocialPlaceholderText(caption)) caption = '';
+      if (isSocialPlaceholderText(title)) title = '';
+    }
+
+    final rehydMatch = RegExp(
+      r'''<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)</script>''',
+      caseSensitive: false,
+    ).firstMatch(html);
+    if (rehydMatch != null) {
+      try {
+        final decoded = jsonDecode(rehydMatch.group(1)!);
+        if (decoded is Map) {
+          final scope = decoded['__DEFAULT_SCOPE__'];
+          final vd = scope is Map ? scope['webapp.video-detail'] : null;
+          if (vd is Map) {
+            final itemInfo = vd['itemInfo'];
+            final itemStruct = itemInfo is Map ? itemInfo['itemStruct'] : null;
+            applyItem(itemStruct, vd['shareMeta']);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (caption.isEmpty && title.isEmpty) {
+      final sigiMatch = RegExp(
+        r'''<script[^>]+id=["']SIGI_STATE["'][^>]*>([\s\S]*?)</script>''',
+        caseSensitive: false,
+      ).firstMatch(html);
+      if (sigiMatch != null) {
+        try {
+          final decoded = jsonDecode(sigiMatch.group(1)!);
+          if (decoded is Map) {
+            final itemMod = decoded['ItemModule'];
+            if (itemMod is Map && itemMod.isNotEmpty) {
+              applyItem(itemMod.values.first, null);
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (caption.isEmpty && title.isEmpty) return null;
+    return (
+      title: title,
+      caption: caption,
+      thumbnailUrl: thumbnailUrl,
+      authorName: authorName,
+    );
   }
 
   /// Извлечь заголовок, описание и обложку видео/поста из TikTok, YouTube Shorts, Instagram Reels.
@@ -1556,8 +1768,12 @@ class RecipeImporterService {
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
           if (decoded is Map) {
-            title = decoded['title']?.toString().trim() ?? '';
-            caption = decoded['caption']?.toString().trim() ?? '';
+            final tRaw = decoded['title']?.toString().trim() ?? '';
+            final cRaw = decoded['caption']?.toString().trim() ?? '';
+            title = isSocialPlaceholderText(tRaw) ? '' : tRaw;
+            caption = isSocialPlaceholderText(cRaw)
+                ? ''
+                : stripTrailingHashtagLines(cRaw);
             final t = decoded['thumbnailUrl']?.toString().trim();
             if (t != null && t.startsWith('http')) thumbnailUrl = t;
             final a = decoded['authorName']?.toString().trim();
@@ -1575,8 +1791,20 @@ class RecipeImporterService {
       } catch (_) {}
     }
 
-    // 2. TikTok oEmbed API
+    // 2. TikTok: сначала HTML (__UNIVERSAL_DATA_FOR_REHYDRATION__ / SIGI_STATE), потом oEmbed и OG
     if (lower.contains('tiktok.com')) {
+      final html = await fetchHtml(
+        url,
+        searchProxyUrl: searchProxyUrl,
+        isWebOverride: isWebOverride,
+      );
+      if (html != null && html.isNotEmpty) {
+        final parsedTt = parseTikTokHtmlStatic(html);
+        if (parsedTt != null) {
+          return parsedTt;
+        }
+      }
+
       try {
         final oembedUri = Uri.parse(
           'https://www.tiktok.com/oembed?url=${Uri.encodeComponent(url)}',
@@ -1586,8 +1814,11 @@ class RecipeImporterService {
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           final data = jsonDecode(utf8.decode(resp.bodyBytes));
           if (data is Map) {
-            title = data['title']?.toString().trim() ?? '';
-            caption = title;
+            final rawTitle = data['title']?.toString().trim() ?? '';
+            if (!isSocialPlaceholderText(rawTitle)) {
+              title = rawTitle;
+              caption = stripTrailingHashtagLines(rawTitle);
+            }
             final t = data['thumbnail_url']?.toString().trim();
             if (t != null && t.startsWith('http')) thumbnailUrl = t;
             final a = data['author_name']?.toString().trim();
@@ -1595,17 +1826,28 @@ class RecipeImporterService {
           }
         }
       } catch (_) {}
-      if (caption.isNotEmpty || title.isNotEmpty) {
-        return (
-          title: title,
-          caption: caption,
-          thumbnailUrl: thumbnailUrl,
-          authorName: authorName,
-        );
+
+      if (caption.isEmpty && title.isEmpty && html != null && html.isNotEmpty) {
+        final doc = html_parser.parse(html);
+        final ogTitle = _extractMetaByPropOrName(doc, 'og:title');
+        final ogDesc = _extractMetaByPropOrName(doc, 'og:description') ??
+            _extractMetaByPropOrName(doc, 'description');
+        if (!isSocialPlaceholderText(ogTitle)) title = ogTitle ?? '';
+        if (!isSocialPlaceholderText(ogDesc)) {
+          caption = stripTrailingHashtagLines(ogDesc ?? '');
+        }
+        thumbnailUrl ??= _extractMetaByPropOrName(doc, 'og:image');
       }
+
+      return (
+        title: title,
+        caption: caption,
+        thumbnailUrl: thumbnailUrl,
+        authorName: authorName,
+      );
     }
 
-    // 3. YouTube Shorts / Watch (oEmbed + shortDescription)
+    // 3. YouTube Shorts / Watch (oEmbed + shortDescription, без слоганов YouTube)
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
       try {
         final oembedUri = Uri.parse(
@@ -1616,7 +1858,8 @@ class RecipeImporterService {
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           final data = jsonDecode(utf8.decode(resp.bodyBytes));
           if (data is Map) {
-            title = data['title']?.toString().trim() ?? '';
+            final rawTitle = data['title']?.toString().trim() ?? '';
+            if (!isSocialPlaceholderText(rawTitle)) title = rawTitle;
             final t = data['thumbnail_url']?.toString().trim();
             if (t != null && t.startsWith('http')) thumbnailUrl = t;
             final a = data['author_name']?.toString().trim();
@@ -1635,17 +1878,23 @@ class RecipeImporterService {
             RegExp(r'"shortDescription":"((?:\\.|[^"\\])*)"').firstMatch(html);
         if (sdMatch != null) {
           try {
-            caption = jsonDecode('"${sdMatch.group(1)}"').toString().trim();
+            final parsedSd = jsonDecode('"${sdMatch.group(1)}"').toString().trim();
+            if (!isSocialPlaceholderText(parsedSd)) {
+              caption = stripTrailingHashtagLines(parsedSd);
+            }
           } catch (_) {}
         }
         if (caption.isEmpty) {
           final doc = html_parser.parse(html);
-          caption = _extractMetaByPropOrName(doc, 'og:description') ??
-              _extractMetaByPropOrName(doc, 'description') ??
-              '';
+          final fallbackDesc = _extractMetaByPropOrName(doc, 'og:description') ??
+              _extractMetaByPropOrName(doc, 'description');
+          if (!isSocialPlaceholderText(fallbackDesc)) {
+            caption = stripTrailingHashtagLines(fallbackDesc ?? '');
+          }
           thumbnailUrl ??= _extractMetaByPropOrName(doc, 'og:image');
           if (title.isEmpty) {
-            title = _extractMetaByPropOrName(doc, 'og:title') ?? '';
+            final ogTitle = _extractMetaByPropOrName(doc, 'og:title');
+            if (!isSocialPlaceholderText(ogTitle)) title = ogTitle ?? '';
           }
         }
       }
@@ -1657,7 +1906,7 @@ class RecipeImporterService {
       );
     }
 
-    // 4. Instagram Reels / Posts / Pinterest / остальные соцсети (OG meta)
+    // 4. Instagram Reels / Posts / Share / Pinterest / остальные соцсети
     final html = await fetchHtml(
       url,
       searchProxyUrl: searchProxyUrl,
@@ -1665,12 +1914,14 @@ class RecipeImporterService {
     );
     if (html != null && html.isNotEmpty) {
       final doc = html_parser.parse(html);
-      title = _extractMetaByPropOrName(doc, 'og:title') ?? '';
-      caption = _extractMetaByPropOrName(doc, 'og:description') ??
-          _extractMetaByPropOrName(doc, 'description') ??
-          '';
+      final ogTitle = _extractMetaByPropOrName(doc, 'og:title');
+      final ogDesc = _extractMetaByPropOrName(doc, 'og:description') ??
+          _extractMetaByPropOrName(doc, 'description');
+      if (!isSocialPlaceholderText(ogTitle)) title = ogTitle ?? '';
+      if (!isSocialPlaceholderText(ogDesc)) caption = ogDesc ?? '';
       thumbnailUrl = _extractMetaByPropOrName(doc, 'og:image');
-      if (lower.contains('instagram.com') && caption.isNotEmpty) {
+      if ((lower.contains('instagram.com') || lower.contains('instagr.am')) &&
+          caption.isNotEmpty) {
         caption = caption
             .replaceFirst(
               RegExp(
@@ -1681,6 +1932,38 @@ class RecipeImporterService {
             )
             .replaceFirst(RegExp(r'["»]\s*$'), '')
             .trim();
+        caption = stripTrailingHashtagLines(caption);
+        if (isSocialPlaceholderText(caption)) caption = '';
+      }
+    }
+
+    // Instagram /embed/captioned/ fallback при пустых OG-тегах
+    if ((lower.contains('instagram.com') || lower.contains('instagr.am')) &&
+        caption.isEmpty) {
+      final codeMatch = RegExp(
+        r'/(?:reel|p|tv)/([^/?#]+)',
+        caseSensitive: false,
+      ).firstMatch(url);
+      if (codeMatch != null) {
+        final embedHtml = await fetchHtml(
+          'https://www.instagram.com/p/${codeMatch.group(1)}/embed/captioned/',
+          searchProxyUrl: searchProxyUrl,
+          isWebOverride: isWebOverride,
+        );
+        if (embedHtml != null && embedHtml.isNotEmpty) {
+          final embedDoc = html_parser.parse(embedHtml);
+          final capEl = embedDoc.querySelector('.Caption');
+          if (capEl != null) {
+            for (final rm in capEl.querySelectorAll('.CaptionUsername, .CaptionComments')) {
+              rm.remove();
+            }
+            final rawCap = stripTrailingHashtagLines(capEl.text.trim());
+            if (!isSocialPlaceholderText(rawCap)) caption = rawCap;
+          }
+          thumbnailUrl ??= embedDoc
+              .querySelector('img.EmbeddedMediaImage')
+              ?.attributes['src'];
+        }
       }
     }
 

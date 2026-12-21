@@ -25,9 +25,11 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
   final _transcriptCtrl = StreamController<VoiceTranscriptEvent>.broadcast();
   final _errorCtrl = StreamController<String>.broadcast();
   final _listeningCtrl = StreamController<bool>.broadcast();
+  final _speakingCtrl = StreamController<bool>.broadcast();
 
   String? lastStartedLocale;
   bool speechStarted = false;
+  int startSpeechCount = 0;
   bool audioStarted = false;
   final List<String> spokenTexts = [];
 
@@ -44,6 +46,18 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
     _transcriptCtrl.add(VoiceTranscriptEvent(text: text, isFinal: isFinal));
   }
 
+  void emitListening(bool listening) {
+    _listeningCtrl.add(listening);
+  }
+
+  void emitError(String error) {
+    _errorCtrl.add(error);
+  }
+
+  void emitSpeaking(bool speaking) {
+    _speakingCtrl.add(speaking);
+  }
+
   @override
   Stream<VoiceTranscriptEvent> get transcriptStream => _transcriptCtrl.stream;
 
@@ -54,6 +68,9 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
   Stream<bool> get listeningStateStream => _listeningCtrl.stream;
 
   @override
+  Stream<bool> get speakingStateStream => _speakingCtrl.stream;
+
+  @override
   Future<VoiceCapabilities> getCapabilities() async => capabilities;
 
   @override
@@ -62,6 +79,7 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
   @override
   Future<void> startSpeech({required String localeId}) async {
     speechStarted = true;
+    startSpeechCount++;
     lastStartedLocale = localeId;
     _listeningCtrl.add(true);
   }
@@ -115,6 +133,7 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
     await _transcriptCtrl.close();
     await _errorCtrl.close();
     await _listeningCtrl.close();
+    await _speakingCtrl.close();
   }
 }
 
@@ -424,6 +443,7 @@ void main() {
           localeCode: 'ru',
           voiceRecognitionMode: VoiceRecognitionMode.aiPro,
           aiApiKey: '',
+          freeAiCreditsRemaining: 0,
         ),
       );
 
@@ -438,7 +458,11 @@ void main() {
         () async {
       final aiEmpty = AiService();
       final missingRes = await aiEmpty.testVoiceProConnection(
-        const AppSettings(localeCode: 'ru', aiApiKey: ''),
+        const AppSettings(
+          localeCode: 'ru',
+          aiApiKey: '',
+          freeAiCreditsRemaining: 0,
+        ),
       );
       expect(missingRes.ok, isFalse);
 

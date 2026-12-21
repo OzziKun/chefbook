@@ -1094,11 +1094,13 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<int> lookupMissingNutritionWithAi(List<String> names) async {
+    if (!_settings.hasEffectiveAiAccess) return 0;
     final res = await nutritionService.lookupMissingWithAi(
       missingNames: names,
       settings: _settings,
     );
     if (res.isNotEmpty) {
+      await consumeFreeAiCreditIfNeeded();
       _nutritionCache.clear();
       _filteredRecipesCache = null;
       await storage.saveCustomNutrition(nutritionService.customEntries);
@@ -1750,14 +1752,17 @@ class AppProvider extends ChangeNotifier {
     Recipe? result;
     var translatedFully = false;
 
-    if (_settings.hasAiKey) {
+    if (_settings.hasEffectiveAiAccess) {
       try {
         result = await aiService.translateRecipe(
           recipe: recipe,
           settings: _settings,
           targetLocale: targetLocale,
         );
-        if (result != null) translatedFully = true;
+        if (result != null) {
+          translatedFully = true;
+          await consumeFreeAiCreditIfNeeded();
+        }
       } catch (_) {}
     }
 
@@ -1796,6 +1801,16 @@ class AppProvider extends ChangeNotifier {
       syncToCloud: false,
     );
     return true;
+  }
+
+  /// Сбросить счётчик бесплатных AI-запросов (для тестирования).
+  Future<void> resetFreeAiCredits({
+    int credits = AppSettings.defaultFreeAiCredits,
+  }) async {
+    await updateSettings(
+      _settings.copyWith(freeAiCreditsRemaining: credits),
+      syncToCloud: false,
+    );
   }
 
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================

@@ -422,6 +422,7 @@ class NutritionService {
     required List<String> missingNames,
     required AppSettings settings,
   }) async {
+    if (!settings.hasEffectiveAiAccess || missingNames.isEmpty) return {};
     final results = await _aiService.estimateNutritionForIngredients(
       ingredientNames: missingNames,
       settings: settings,

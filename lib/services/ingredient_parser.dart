@@ -34,6 +34,7 @@ abstract final class IngredientParser {
     'ст л': 'ст.л.',
     'ст. л.': 'ст.л.',
     'ст. л': 'ст.л.',
+    'стл': 'ст.л.',
     'столовая ложка': 'ст.л.',
     'столовые ложки': 'ст.л.',
     'столовых ложек': 'ст.л.',
@@ -46,6 +47,7 @@ abstract final class IngredientParser {
     'ч л': 'ч.л.',
     'ч. л.': 'ч.л.',
     'ч. л': 'ч.л.',
+    'чл': 'ч.л.',
     'чайная ложка': 'ч.л.',
     'чайные ложки': 'ч.л.',
     'чайных ложек': 'ч.л.',
@@ -331,7 +333,7 @@ abstract final class IngredientParser {
     final normalizedSection =
         (section != null && section.trim().isNotEmpty) ? section.trim() : null;
     var line = rawLine.trim();
-    line = line.replaceFirst(RegExp(r'^(?:[\-\•\*\–\—\·]|\d+[\.\)])\s+'), '').trim();
+    line = line.replaceFirst(RegExp(r'^(?:[\-\•\*\–\—\·]\s*|\d+[\.\)]\s+)'), '').trim();
 
     // Извлекаем уточнение в скобках
     String? note;

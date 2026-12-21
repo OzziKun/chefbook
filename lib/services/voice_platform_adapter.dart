@@ -40,6 +40,7 @@ abstract class VoicePlatformAdapter {
   Stream<VoiceTranscriptEvent> get transcriptStream;
   Stream<String> get errorStream;
   Stream<bool> get listeningStateStream;
+  Stream<bool> get speakingStateStream;
 
   Future<VoiceCapabilities> getCapabilities();
   Future<bool> requestPermission();
