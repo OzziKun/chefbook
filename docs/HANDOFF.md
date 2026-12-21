@@ -2,12 +2,15 @@
 
 > Compact source of truth for starting a fresh chat with minimal token usage. Keep under 120 lines. Never store secrets here.
 
-## Current State
-- **Live Released Version:** `v1.4.2` (build `11`), branch `main`
-  - Signed Android APK (`arm64`): `ChefBook-v1.4.2-arm64.apk` (`23.4 MB`), Drive ID: `1M-gcuFdGCh5Cp5k2TLZRseFYvFxNjIZi`, SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
-  - Web PWA & `/start/`: GitHub Pages (`https://ozzikun.github.io/chefbook/start/`)
-- **Local Working Tree (Not Yet Released):** **`v2.0.0` (build `12`)** — Consumer Viral Loop + all 4 queued `v1.4.3` fixes:
-  - **Consumer-first `Home` default** (`cookingModeHome` in `AppSettings`, zero restaurant jargon on fresh installs) + **5 free AI trial credits** (`freeAiCreditsRemaining`, `isChefBookPro`, `hasProAiAccess`, `consumeFreeAiCreditIfNeeded()`).
+## Current Release
+- **Version:** `v2.0.0` (build `12`), branch `main`
+- **Android APK (signed arm64):** `ChefBook-v2.0.0-arm64.apk` (`23.6 MB` / `23 639 527` bytes)
+  - Drive File ID: `1HCgosmXbyYq11kujyPjdEmKsu4FUcrwi`
+  - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
+- **Web PWA, `/start/` & `/r/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form, serverless viral cards at `https://ozzikun.github.io/chefbook/r/#r=...`)
+- **Tests:** `flutter analyze` (0 issues), `flutter test` (120/120 passing), `flutter build web --release --base-href /chefbook/` succeeded (Wasm dry-run green)
+- **Shipped in `v2.0.0`:**
+  - Consumer-first **`Home` default** (`cookingModeHome` in `AppSettings`) + **5 free AI trial credits** (`freeAiCreditsRemaining`, `isChefBookPro`, `hasProAiAccess`, `consumeFreeAiCreditIfNeeded()`).
   - **Sync fixes (`v1.4.3` #1 & #2):** fixed `seedEpoch` (`2024-01-01`) + `isUntouchedSeedPayload()` replacing untouched demos on fresh-install cloud sync (`lastSyncAt == null`), and `_localMutationEpoch` re-merge guard preventing mid-sync deletion resurrection.
   - **Compact `RecipeEditorScreen` (`v1.4.3` #3):** single `Change cover` button + cover options sheet (online search, AI Studio, gallery, camera, chef label, URL, gradients), 1-row horizontal Book chips, collapsible `Categories & tags` bottom sheet with live search, inline `+ Category` / `+ Tag`, and book-scoped grouping.
   - **Hybrid Online Photo Search (`v1.4.3` #4):** Cloudflare Worker `/photos` (`1000.menu` + optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) + `Wikimedia Commons` + `TheMealDB` in `RecipeSearchService.searchDishPhotos` & `OnlinePhotoSearchSheet`.
@@ -27,8 +30,8 @@
 - **Public Google OAuth Web Client ID (embedded in `GoogleDriveSyncService.defaultWebClientId`):**
   `185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com`
 
-## Pending Release / Next Steps
-- **Approve & ship `v2.0.0` (build `12`):** deploy updated `proxy/cloudflare-worker/worker.js` (`/photos`, `/social`), build signed Android APK via `android-build.yml`, upload to Drive + update `version.json`, update `web/start/index.html` & `web/start/app.js`, merge PR to `main` (deploys `/chefbook/` + `/chefbook/r/`), and run `ios-build.yml`.
+## Pending Next Steps
+- **Optional Cloudflare Worker redeploy:** deploy updated `proxy/cloudflare-worker/worker.js` (`wrangler deploy`) to activate `/photos` (with optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) and `/social` proxy endpoints on Web PWA.
 - **v2.5+ Chef OS Pro & B2B Teams (see `docs/roadmap/CHEFBOOK_MASTER_VISION.md`):** Invoice OCR + auto-foodcost, TTK PDF print, prepaid Restaurant Balance (`~$19–25/mo` base with 3 Chef seats + `$3/cook/mo` via web portal `chefbook.app/team`), station-scoped access, disabled sharing + `FLAG_SECURE` + dynamic watermark, cross-station black-box `П/Ф`, 24h encrypted offline cache separated from personal Google Drive, and Station Tablet Kiosk mode.
 - **Google Play Store Prep:** `/privacy/` page, Play build flag disabling in-app APK updater, `.aab` build, Play App Signing SHA-1, OAuth Production verification, 14-day closed test.
 
