@@ -53,6 +53,12 @@ class _StubVoicePlatformAdapter implements VoicePlatformAdapter {
   Future<void> cancelAudioRecording() async {}
 
   @override
+  Future<void> speak(String text, {required String localeId}) async {}
+
+  @override
+  Future<void> stopSpeaking() async {}
+
+  @override
   Future<void> dispose() async {
     await _transcriptCtrl.close();
     await _errorCtrl.close();

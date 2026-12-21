@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,7 @@ import '../providers/app_provider.dart';
 import '../providers/timer_provider.dart';
 import '../services/share_intent_service.dart';
 import '../theme/chef_theme.dart';
+import '../utils/viral_share_codec.dart';
 import '../widgets/active_timer_bar.dart';
 import '../widgets/chef_brand_logo.dart';
 import '../widgets/chef_drawer.dart';
@@ -127,6 +129,18 @@ class _HomeShellState extends State<HomeShell> {
           _shareIntentService.sharedFileStream.listen(_handleIncomingFile);
       unawaited(_checkInitialShareIntents());
 
+      // На Web PWA: автооткрытие живой ссылки «ИЗИ, лови!» (`/#import=<token>` или `#r=<token>`)
+      if (kIsWeb) {
+        final webCard = ViralShareCodec.tryDecode(Uri.base.toString());
+        if (webCard != null && mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => RecipePreviewScreen.fromChefCard(card: webCard),
+            ),
+          );
+        }
+      }
+
       // Отложенные фоновые задачи старта (+1.8 сек), чтобы первый кадр и скролл шли без микрофризов
       _startupBgTimer = Timer(const Duration(milliseconds: 1800), () {
         if (!mounted) return;
@@ -171,7 +185,8 @@ class _HomeShellState extends State<HomeShell> {
 
   void _handleIncomingShare(String sharedText) {
     if (!mounted) return;
-    final card = RecipeCardPayload.tryParse(sharedText);
+    final card = RecipeCardPayload.tryParse(sharedText) ??
+        ViralShareCodec.tryDecode(sharedText);
     if (card != null) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -452,8 +467,9 @@ class _HomeShellState extends State<HomeShell> {
     final s = AppStrings.read(context);
     final cs = Theme.of(context).colorScheme;
     final sem = ChefSemanticColors.of(context);
-    final isVoicePro =
-        context.read<AppProvider>().settings.voiceRecognitionMode.isAiPro;
+    final settings = context.read<AppProvider>().settings;
+    final isVoicePro = settings.voiceRecognitionMode.isAiPro;
+    final isProMode = settings.isProMode;
 
     return showModalBottomSheet<void>(
       context: context,
@@ -486,23 +502,25 @@ class _HomeShellState extends State<HomeShell> {
                   );
                 },
               ),
-              const SizedBox(height: 8),
-              _AddOptionTile(
-                icon: Icons.layers_rounded,
-                iconBg: sem.prepBadgeBg,
-                iconColor: sem.prepBadge,
-                title: s.addPrepTitle,
-                subtitle: s.addPrepSubtitle,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          const RecipeEditorScreen(startAsPrep: true),
-                    ),
-                  );
-                },
-              ),
+              if (isProMode) ...[
+                const SizedBox(height: 8),
+                _AddOptionTile(
+                  icon: Icons.layers_rounded,
+                  iconBg: sem.prepBadgeBg,
+                  iconColor: sem.prepBadge,
+                  title: s.addPrepTitle,
+                  subtitle: s.addPrepSubtitle,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            const RecipeEditorScreen(startAsPrep: true),
+                      ),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 8),
               _AddOptionTile(
                 icon: Icons.mic_rounded,
@@ -521,11 +539,34 @@ class _HomeShellState extends State<HomeShell> {
               ),
               const SizedBox(height: 8),
               _AddOptionTile(
+                key: const Key('add_photo_scan_tile'),
+                icon: Icons.document_scanner_rounded,
+                iconBg: cs.tertiaryContainer,
+                iconColor: cs.onTertiaryContainer,
+                title: s.isEn
+                    ? 'Photo recipe scanner'
+                    : 'Сканер фото рецепта',
+                subtitle: s.isEn
+                    ? 'Cookbook page, note, or TikTok screenshot'
+                    : 'Книга, тетрадка или скриншот из TikTok/Reels',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ImportSearchScreen(initialTab: 3),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              _AddOptionTile(
                 icon: Icons.link_rounded,
                 iconBg: cs.secondaryContainer,
                 iconColor: cs.onSecondaryContainer,
                 title: s.addImportUrlTitle,
-                subtitle: s.addImportUrlSubtitle,
+                subtitle: s.isEn
+                    ? 'TikTok, Reels, YouTube Shorts & recipe websites'
+                    : 'TikTok, Reels, YouTube Shorts и кулинарные сайты',
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.of(context).push(
@@ -568,6 +609,7 @@ class _AddOptionTile extends StatelessWidget {
   final VoidCallback onTap;
 
   const _AddOptionTile({
+    super.key,
     required this.icon,
     required this.iconBg,
     required this.iconColor,

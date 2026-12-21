@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ChefBook — Рецепт</title>
+  <meta name="description" content="Интерактивная карточка рецепта ChefBook с пересчётом порций и таймерами." />
+  <meta name="theme-color" content="#141418" />
+  <link rel="stylesheet" href="styles.css?v=2.0.0" />
+</head>
+<body>
+  <main id="app" class="card-shell">
+    <div id="loading" class="state-box">
+      <div class="spinner"></div>
+      <p>Загружаем рецепт...</p>
+    </div>
+
+    <div id="error" class="state-box hidden">
+      <h1>😕 Карточка не найдена</h1>
+      <p id="error-msg">Ссылка повреждена или неполная.</p>
+      <a class="btn btn-primary" href="../start/">Открыть ChefBook</a>
+    </div>
+
+    <article id="recipe" class="hidden">
+      <header class="hero">
+        <img id="cover-img" class="cover hidden" alt="Dish photo" />
+        <div id="cover-fallback" class="cover-fallback">
+          <span class="brand-mark">ChefBook</span>
+        </div>
+        <div class="hero-overlay"></div>
+        <div class="hero-content">
+          <div class="badge-row">
+            <span class="pill" id="time-pill"></span>
+            <span class="pill" id="servings-pill"></span>
+          </div>
+          <h1 id="recipe-title"></h1>
+          <p id="chef-byline" class="byline hidden"></p>
+        </div>
+      </header>
+
+      <section class="content">
+        <p id="recipe-desc" class="desc hidden"></p>
+
+        <div class="scaler">
+          <span id="scaler-label" class="scaler-label">Порции</span>
+          <div class="scaler-controls">
+            <button id="minus-btn" type="button" aria-label="Decrease">−</button>
+            <strong id="servings-val">4</strong>
+            <button id="plus-btn" type="button" aria-label="Increase">+</button>
+          </div>
+        </div>
+
+        <section class="block">
+          <h2 id="ing-heading">Ингредиенты</h2>
+          <div id="ing-list"></div>
+        </section>
+
+        <section class="block">
+          <h2 id="steps-heading">Приготовление</h2>
+          <div id="steps-list"></div>
+        </section>
+
+        <footer class="card-footer">
+          <p id="made-with">Сделано в <strong>ChefBook</strong> ✨</p>
+        </footer>
+      </section>
+    </article>
+  </main>
+
+  <div id="timer-toast" class="timer-toast hidden">
+    <span id="timer-label">00:00</span>
+    <button id="timer-stop" type="button">✕</button>
+  </div>
+
+  <div id="cta-bar" class="cta-bar hidden">
+    <a id="save-pwa-btn" class="btn btn-primary" href="../">📲 Сохранить в ChefBook</a>
+    <button id="download-card-btn" class="btn btn-secondary" type="button">💾 .chefcard</button>
+    <a id="get-app-btn" class="btn btn-ghost" href="../start/">Приложение</a>
+  </div>
+
+  <script src="app.js?v=2.0.0"></script>
+</body>
+</html>

@@ -420,8 +420,44 @@ class _WebVoicePlatformAdapter implements VoicePlatformAdapter {
   }
 
   @override
+  Future<void> speak(String text, {required String localeId}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || _disposed) return;
+    try {
+      final w = web.window as JSObject;
+      if (!w.hasProperty('speechSynthesis'.toJS).toDart) return;
+      final synth = w.getProperty('speechSynthesis'.toJS);
+      if (synth == null || synth.isUndefinedOrNull) return;
+      final synthObj = synth as JSObject;
+      synthObj.callMethod('cancel'.toJS);
+
+      final ctor = w.getProperty('SpeechSynthesisUtterance'.toJS);
+      if (ctor == null || ctor.isUndefinedOrNull) return;
+      final utterance =
+          (ctor as JSFunction).callAsConstructor<JSObject>(trimmed.toJS);
+      utterance.setProperty('lang'.toJS, localeId.toJS);
+      utterance.setProperty('rate'.toJS, 1.0.toJS);
+      synthObj.callMethod('speak'.toJS, utterance);
+    } catch (_) {
+      // Ignore browser speechSynthesis errors.
+    }
+  }
+
+  @override
+  Future<void> stopSpeaking() async {
+    try {
+      final w = web.window as JSObject;
+      if (!w.hasProperty('speechSynthesis'.toJS).toDart) return;
+      final synth = w.getProperty('speechSynthesis'.toJS);
+      if (synth == null || synth.isUndefinedOrNull) return;
+      (synth as JSObject).callMethod('cancel'.toJS);
+    } catch (_) {}
+  }
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
+    await stopSpeaking();
     await cancelSpeech();
     await cancelAudioRecording();
     await _transcriptCtrl.close();

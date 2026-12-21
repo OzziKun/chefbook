@@ -32,6 +32,7 @@ private final class ChefBookVoiceBridge: NSObject {
   private var audioRecorder: AVAudioRecorder?
   private var recordingUrl: URL?
   private var recordingStartedAt: Date?
+  private let speechSynthesizer = AVSpeechSynthesizer()
 
   init(messenger: FlutterBinaryMessenger) {
     self.channel = FlutterMethodChannel(name: "com.chefbook/voice", binaryMessenger: messenger)
@@ -70,8 +71,36 @@ private final class ChefBookVoiceBridge: NSObject {
     case "cancelAudioRecording":
       cancelAudioRecording()
       result(nil)
+    case "speak":
+      let args = call.arguments as? [String: Any]
+      let text = (args?["text"] as? String) ?? ""
+      let localeId = (args?["localeId"] as? String) ?? "ru-RU"
+      speak(text: text, localeId: localeId)
+      result(nil)
+    case "stopSpeaking":
+      stopSpeaking()
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func speak(text: String, localeId: String) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    stopSpeaking()
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .duckOthers])
+    try? session.setActive(true)
+    let utterance = AVSpeechUtterance(string: trimmed)
+    utterance.voice = AVSpeechSynthesisVoice(language: localeId)
+    utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+    speechSynthesizer.speak(utterance)
+  }
+
+  private func stopSpeaking() {
+    if speechSynthesizer.isSpeaking {
+      speechSynthesizer.stopSpeaking(at: .immediate)
     }
   }
 

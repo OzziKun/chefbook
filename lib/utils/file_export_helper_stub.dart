@@ -68,3 +68,31 @@ Future<void> exportJsonFileImpl({
     ),
   );
 }
+
+Future<void> exportBinaryImageOrShareImpl({
+  required String filename,
+  required Uint8List pngBytes,
+  String? shareText,
+}) async {
+  final safeName = filename.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
+  final finalName = safeName.toLowerCase().endsWith('.png')
+      ? safeName
+      : '$safeName.png';
+  final tempDir = await Directory.systemTemp.createTemp('chefbook_card_');
+  final tempFile = File('${tempDir.path}/$finalName');
+  await tempFile.writeAsBytes(pngBytes, flush: true);
+
+  final xFile = XFile(
+    tempFile.path,
+    name: finalName,
+    mimeType: 'image/png',
+  );
+  await SharePlus.instance.share(
+    ShareParams(
+      files: [xFile],
+      fileNameOverrides: [finalName],
+      text: shareText,
+      subject: 'ChefBook Recipe Card',
+    ),
+  );
+}

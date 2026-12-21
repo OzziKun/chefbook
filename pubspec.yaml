@@ -1,7 +1,7 @@
 name: chef_recipe_box
 description: "ChefBook — профессиональная книга рецептов и техкарт для повара."
 publish_to: 'none'
-version: 1.4.2+11
+version: 2.0.0+12
 
 environment:
   sdk: ^3.14.0

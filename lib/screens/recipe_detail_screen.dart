@@ -23,8 +23,11 @@ import '../theme/chef_theme.dart';
 import '../utils/file_export_helper.dart';
 import '../utils/formatters.dart';
 import '../widgets/active_timer_bar.dart';
+import '../widgets/food_photo_studio_sheet.dart';
 import '../widgets/macro_card.dart';
 import '../widgets/recipe_cover.dart';
+import '../widgets/viral_recipe_share_sheet.dart';
+import 'hands_free_cook_screen.dart';
 import 'recipe_editor_screen.dart';
 
 enum _ScaleMode { servings, weightGrams }
@@ -241,6 +244,18 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(s.copyCreatedMsg(copy.title))),
                     );
+                  } else if (value == 'viral_share') {
+                    await ViralRecipeShareSheet.show(
+                      context,
+                      recipe: recipe,
+                      scaleFactor: _scaleFactor,
+                    );
+                  } else if (value == 'ai_studio') {
+                    await FoodPhotoStudioSheet.show(
+                      context,
+                      recipe: recipe,
+                      scaleFactor: _scaleFactor,
+                    );
                   } else if (value == 'share_card') {
                     await _shareChefCard(context, provider, recipe, s);
                   } else if (value == 'share_text') {
@@ -282,6 +297,19 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                       title: Text(s.translateRecipeMenu),
                     ),
                   ),
+                  PopupMenuItem(
+                    value: 'ai_studio',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.auto_awesome_rounded, color: cs.primary),
+                      title: Text(
+                        s.isEn
+                            ? 'AI Photo Studio (Before/After)'
+                            : 'ИИ-фото студия (До/После)',
+                      ),
+                    ),
+                  ),
                   const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'duplicate',
@@ -290,6 +318,19 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.copy_rounded),
                       title: Text(s.duplicateCard),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'viral_share',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.rocket_launch_rounded, color: cs.primary),
+                      title: Text(
+                        s.isEn
+                            ? 'Easy, catch! Story & Link'
+                            : 'ИЗИ-карточка / Stories',
+                      ),
                     ),
                   ),
                   PopupMenuItem(
@@ -530,7 +571,57 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                         ),
                       ],
 
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+
+                      // Главные виральные действия v2.0: Готовка без рук + «ИЗИ, лови!»
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const Key('open_hands_free_cook_btn'),
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => HandsFreeCookScreen(
+                                      recipe: recipe,
+                                      scaleFactor: _scaleFactor,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.mic_rounded, size: 18),
+                              label: Text(
+                                s.isEn ? 'Hands-free' : 'Без рук',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              key: const Key('open_viral_share_btn'),
+                              onPressed: () => ViralRecipeShareSheet.show(
+                                context,
+                                recipe: recipe,
+                                scaleFactor: _scaleFactor,
+                              ),
+                              icon: const Icon(
+                                Icons.rocket_launch_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                s.isEn ? 'Easy, catch!' : 'ИЗИ, лови!',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 14),
 
                       // Виджет живого пересчёта порций и веса в граммах (Live Scaler)
                       _buildLiveScalerCard(
@@ -1129,31 +1220,33 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(width: 6),
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            onPressed: () => _showExtractSectionToPrepDialog(
-              context,
-              provider,
-              recipe,
-              sectionName,
-              s,
-            ),
-            icon: Icon(Icons.layers_outlined, size: 15, color: sem.prepBadge),
-            label: Text(
-              s.extractSectionToPrepBtn,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: sem.prepBadge,
+          if (provider.settings.isProMode) ...[
+            const SizedBox(width: 6),
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => _showExtractSectionToPrepDialog(
+                context,
+                provider,
+                recipe,
+                sectionName,
+                s,
+              ),
+              icon: Icon(Icons.layers_outlined, size: 15, color: sem.prepBadge),
+              label: Text(
+                s.extractSectionToPrepBtn,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: sem.prepBadge,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

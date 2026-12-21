@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
@@ -8,6 +9,7 @@ import '../models/ingredient.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
 import '../models/recipe_step.dart';
+import '../utils/studio_food_filter_engine.dart';
 import 'ingredient_parser.dart';
 
 /// Прямой REST-клиент ИИ (Google Gemini / OpenAI) для фолбэк-импорта, перевода на русский и расчёта КБЖУ
@@ -590,6 +592,453 @@ $sampleText
         sampleRecipe: null,
       );
     }
+  }
+
+  /// Фото-сканер рецепта (книга, рукописная тетрадка или скриншот из TikTok/Reels) — 1..3 изображения
+  Future<({Recipe? recipe, String? error})> extractRecipeFromImages({
+    required List<({String base64Data, String mimeType})> images,
+    required AppSettings settings,
+    bool translateToTarget = false,
+    String? targetLocale,
+  }) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        recipe: null,
+        error: isEn
+            ? 'Add an AI API key in Settings to scan recipes from photos.'
+            : 'Добавьте AI API-ключ в Настройках для распознавания рецептов по фото.',
+      );
+    }
+    final validImages =
+        images.where((img) => img.base64Data.trim().isNotEmpty).take(3).toList();
+    if (validImages.isEmpty) {
+      return (
+        recipe: null,
+        error: isEn ? 'Please attach at least one photo.' : 'Добавьте хотя бы одно фото.',
+      );
+    }
+
+    final effectiveLocale = translateToTarget
+        ? AppSettings.normalizeLocaleCode(targetLocale ?? settings.localeCode)
+        : null;
+    final toRu = effectiveLocale == 'ru';
+    final toEn = effectiveLocale == 'en';
+    final langRule = toRu
+        ? 'Обязательно переведи все текстовые поля на грамотный кулинарный русский язык.'
+        : (toEn
+            ? 'Translate every text field into natural culinary English.'
+            : 'Сохраняй исходный язык рецепта с фото без перевода.');
+
+    final prompt = '''
+Ты профессиональный шеф-повар и OCR-парсер кулинарных книг, рукописных карточек и скриншотов из TikTok/Instagram.
+Внимательно прочитай текст на всех прикреплённых изображениях и собери СТРОГО валидный JSON-объект (без markdown):
+{
+  "title": "Название блюда",
+  "description": "Краткое описание подачи и вкуса",
+  "prepTimeMinutes": 15,
+  "cookTimeMinutes": 30,
+  "servings": 4,
+  "isPrep": false,
+  "ingredients": [
+    {"name": "Продукт", "amount": 200, "unit": "${toEn || isEn ? 'g' : 'г'}", "note": "опционально", "section": "опционально"}
+  ],
+  "steps": [
+    {"instruction": "Шаг приготовления", "timerSeconds": 600, "tip": "опциональный совет", "section": "опционально"}
+  ]
+}
+Правила:
+- Если рецепт состоит из частей (тесто, крем, соус, начинка), укажи название части в "section".
+- Если в шаге есть время готовки/выпечки, укажи timerSeconds в секундах, иначе null.
+- $langRule
+''';
+
+    try {
+      final res = settings.aiProvider == AiProvider.gemini
+          ? await _callGeminiWithImages(
+              prompt: prompt,
+              images: validImages,
+              settings: settings,
+            )
+          : await _callOpenAiWithImages(
+              prompt: prompt,
+              images: validImages,
+              settings: settings,
+            );
+      if (res.json == null) {
+        return (
+          recipe: null,
+          error: res.error ??
+              (isEn
+                  ? 'Failed to read recipe from photo.'
+                  : 'Не удалось распознать рецепт с фото.'),
+        );
+      }
+      final recipe = _recipeFromJsonMap(
+        res.json!,
+        toRu: toRu,
+        toEn: toEn,
+        preferEnglishFallback: toEn || (!toRu && isEn),
+      );
+      if (recipe == null) {
+        return (
+          recipe: null,
+          error: isEn
+              ? 'No structured recipe found on the image.'
+              : 'На изображении не найден структурированный рецепт.',
+        );
+      }
+      return (recipe: recipe.copyWith(isImported: true), error: null);
+    } catch (e) {
+      return (
+        recipe: null,
+        error: isEn ? 'Photo scan error: $e' : 'Ошибка распознавания фото: $e',
+      );
+    }
+  }
+
+  /// Короткий голосовой ответ ИИ-су-шефа прямо во время готовки (Hands-free Cook Mode)
+  Future<({String? answer, String? error})> askChefDuringCooking({
+    required Recipe recipe,
+    required int currentStepIndex,
+    required double scaleFactor,
+    required String question,
+    required AppSettings settings,
+  }) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        answer: null,
+        error: isEn
+            ? 'Add an AI API key in Settings for live Chef Q&A.'
+            : 'Добавьте AI API-ключ в Настройках для ответов ИИ-шефа.',
+      );
+    }
+
+    final safeIdx = recipe.steps.isEmpty
+        ? 0
+        : currentStepIndex.clamp(0, recipe.steps.length - 1);
+    final stepText = recipe.steps.isEmpty
+        ? ''
+        : '${safeIdx + 1}/${recipe.steps.length}: ${recipe.steps[safeIdx].instruction}';
+    final scaledIngredients = recipe.ingredients
+        .map((i) {
+          final amt = i.amount * scaleFactor;
+          final amtStr = amt > 0
+              ? (amt == amt.roundToDouble()
+                  ? amt.round().toString()
+                  : amt.toStringAsFixed(1))
+              : '';
+          return '- ${i.name}${amtStr.isNotEmpty ? ': $amtStr ${i.unit}' : (i.unit.isNotEmpty ? ': ${i.unit}' : '')}';
+        })
+        .join('\n');
+
+    final prompt = '''
+Ты спокойный и опытный су-шеф, помогаешь повару без рук прямо во время готовки (руки в тесте).
+Ответь на вопрос коротко (1–3 предложения), без лишних вступлений, удобно для озвучки вслух.
+Язык ответа: ${isEn ? 'English' : 'Русский'}.
+Верни СТРОГО JSON {"answer": "..."}.
+
+Рецепт: ${recipe.title}
+Масштаб порций: x${scaleFactor.toStringAsFixed(2)}
+Ингредиенты:
+$scaledIngredients
+Текущий шаг: $stepText
+Вопрос повара: $question
+''';
+
+    final res = await _requestJsonObjectDetailed(
+      prompt: prompt,
+      settings: settings,
+    );
+    final answer = res.json?['answer']?.toString().trim();
+    if (answer != null && answer.isNotEmpty) {
+      return (answer: answer, error: null);
+    }
+    return (
+      answer: null,
+      error: res.error ??
+          (isEn ? 'Could not get chef answer.' : 'Не удалось получить ответ шефа.'),
+    );
+  }
+
+  /// Студийное ИИ-улучшение реального фото блюда (свет, цвет, композиция без подмены еды).
+  /// Для Gemini сначала пробует генеративную ретушь `gemini-2.5-flash-image`,
+  /// а при недоступности image-модели или для OpenAI подбирает точную цветокоррекцию через Vision.
+  Future<
+      ({
+        Uint8List? generatedImageBytes,
+        StudioFoodGradeConfig? suggestedGrade,
+        String? studioNote,
+        String? error,
+      })> enhanceDishPhotoStudio({
+    required String base64Image,
+    required String mimeType,
+    required AppSettings settings,
+  }) async {
+    final isEn = settings.isEnglish;
+    if (!settings.hasAiKey) {
+      return (
+        generatedImageBytes: null,
+        suggestedGrade: null,
+        studioNote: null,
+        error: isEn
+            ? 'Add an AI API key in Settings for AI studio enhancement.'
+            : 'Добавьте AI API-ключ в Настройках для ИИ-обработки фото.',
+      );
+    }
+    if (base64Image.trim().isEmpty) {
+      return (
+        generatedImageBytes: null,
+        suggestedGrade: null,
+        studioNote: null,
+        error: isEn ? 'Photo is empty.' : 'Фото пустое.',
+      );
+    }
+
+    if (settings.aiProvider == AiProvider.gemini) {
+      final imgEdit = await _callGeminiImageEdit(
+        base64Image: base64Image,
+        mimeType: mimeType,
+        settings: settings,
+        isEn: isEn,
+      );
+      if (imgEdit.imageBytes != null) {
+        return (
+          generatedImageBytes: imgEdit.imageBytes,
+          suggestedGrade: null,
+          studioNote: imgEdit.note ??
+              (isEn
+                  ? 'Studio lighting applied by Gemini.'
+                  : 'Студийный свет применён с помощью Gemini.'),
+          error: null,
+        );
+      }
+    }
+
+    final gradePrompt = '''
+Ты профессиональный фуд-стилист и колорист. Проанализируй это фото блюда и подбери оптимальную естественную цветокоррекцию (как мягкий ресторанный свет, без искусственности).
+Верни СТРОГО JSON:
+{
+  "warmth": 0.14,
+  "exposure": 0.08,
+  "contrast": 1.15,
+  "saturation": 1.18,
+  "vignette": 0.18,
+  "studioNote": "${isEn ? '1 short tip on why these settings improve this dish photo' : '1 короткая строка: что улучшили в свете и цвете'}"
+}
+Диапазоны: warmth (-0.4..0.4), exposure (-0.3..0.3), contrast (0.8..1.45), saturation (0.7..1.5), vignette (0.0..0.45).
+''';
+
+    final imgs = [(base64Data: base64Image, mimeType: mimeType)];
+    final res = settings.aiProvider == AiProvider.gemini
+        ? await _callGeminiWithImages(
+            prompt: gradePrompt,
+            images: imgs,
+            settings: settings,
+          )
+        : await _callOpenAiWithImages(
+            prompt: gradePrompt,
+            images: imgs,
+            settings: settings,
+          );
+
+    if (res.json != null) {
+      final grade = StudioFoodGradeConfig.fromJson(res.json!);
+      return (
+        generatedImageBytes: null,
+        suggestedGrade: grade,
+        studioNote: grade.note,
+        error: null,
+      );
+    }
+
+    return (
+      generatedImageBytes: null,
+      suggestedGrade: StudioFoodFilterEngine.presets.first,
+      studioNote: null,
+      error: res.error,
+    );
+  }
+
+  Future<({Map<String, dynamic>? json, String? error})> _callGeminiWithImages({
+    required String prompt,
+    required List<({String base64Data, String mimeType})> images,
+    required AppSettings settings,
+  }) async {
+    final model = settings.aiModel.trim().isEmpty
+        ? AiProvider.gemini.defaultModel
+        : settings.aiModel.trim();
+    final apiKey = settings.aiApiKey.trim();
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+    );
+    final parts = <Map<String, dynamic>>[
+      for (final img in images)
+        {
+          'inlineData': {
+            'mimeType': img.mimeType.split(';').first.trim().isEmpty
+                ? 'image/jpeg'
+                : img.mimeType.split(';').first.trim(),
+            'data': img.base64Data,
+          },
+        },
+      {'text': prompt},
+    ];
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: jsonEncode({
+            'contents': [
+              {'parts': parts},
+            ],
+            'generationConfig': {
+              'responseMimeType': 'application/json',
+              'temperature': 0.2,
+            },
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+    return _parseGeminiResponse(response);
+  }
+
+  Future<({Uint8List? imageBytes, String? note})> _callGeminiImageEdit({
+    required String base64Image,
+    required String mimeType,
+    required AppSettings settings,
+    required bool isEn,
+  }) async {
+    try {
+      final apiKey = settings.aiApiKey.trim();
+      final cleanMime = mimeType.split(';').first.trim();
+      final uri = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
+      );
+      final response = await _client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {
+                      'inlineData': {
+                        'mimeType': cleanMime.isEmpty ? 'image/jpeg' : cleanMime,
+                        'data': base64Image,
+                      },
+                    },
+                    {
+                      'text':
+                          'Enhance lighting, warmth, sharpness and appetizing colors of this exact homemade dish photo like soft natural restaurant photography. Keep the EXACT same food, ingredients, plate and composition — do not replace or invent dishes.',
+                    },
+                  ],
+                },
+              ],
+              'generationConfig': {
+                'responseModalities': ['TEXT', 'IMAGE'],
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 45));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return (imageBytes: null, note: null);
+      }
+      final data = jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
+      if (data is! Map) return (imageBytes: null, note: null);
+      final candidates = data['candidates'];
+      if (candidates is! List || candidates.isEmpty) {
+        return (imageBytes: null, note: null);
+      }
+      final parts = candidates.first['content']?['parts'];
+      if (parts is! List) return (imageBytes: null, note: null);
+      Uint8List? outBytes;
+      String? note;
+      for (final p in parts) {
+        if (p is! Map) continue;
+        final inline = p['inlineData'];
+        if (inline is Map && inline['data'] != null) {
+          final b64 = inline['data'].toString().trim();
+          if (b64.isNotEmpty) {
+            outBytes = base64Decode(b64);
+          }
+        } else if (p['text'] != null && p['thought'] != true) {
+          final t = p['text'].toString().trim();
+          if (t.isNotEmpty) note = t;
+        }
+      }
+      return (imageBytes: outBytes, note: note);
+    } catch (_) {
+      return (imageBytes: null, note: null);
+    }
+  }
+
+  Future<({Map<String, dynamic>? json, String? error})> _callOpenAiWithImages({
+    required String prompt,
+    required List<({String base64Data, String mimeType})> images,
+    required AppSettings settings,
+  }) async {
+    final model = settings.aiModel.trim().isEmpty
+        ? AiProvider.openai.defaultModel
+        : settings.aiModel.trim();
+    final content = <Map<String, dynamic>>[
+      {'type': 'text', 'text': prompt},
+      for (final img in images)
+        {
+          'type': 'image_url',
+          'image_url': {
+            'url':
+                'data:${img.mimeType.split(';').first.trim().isEmpty ? 'image/jpeg' : img.mimeType.split(';').first.trim()};base64,${img.base64Data}',
+          },
+        },
+    ];
+    final uri = Uri.parse('https://api.openai.com/v1/chat/completions');
+    final response = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${settings.aiApiKey.trim()}',
+          },
+          body: jsonEncode({
+            'model': model,
+            'response_format': {'type': 'json_object'},
+            'temperature': 0.2,
+            'messages': [
+              {'role': 'user', 'content': content},
+            ],
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+
+    final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final apiErr = _extractApiErrorMessage(bodyText);
+      return (
+        json: null,
+        error: apiErr != null
+            ? 'HTTP ${response.statusCode}: $apiErr'
+            : 'HTTP ${response.statusCode} от OpenAI API',
+      );
+    }
+    final data = jsonDecode(bodyText) as Map<String, dynamic>;
+    final choices = data['choices'] as List<dynamic>?;
+    if (choices == null || choices.isEmpty) {
+      return (json: null, error: 'OpenAI вернул пустой список choices');
+    }
+    final text = choices.first['message']?['content']?.toString() ?? '';
+    final parsed = _decodeJsonLoose(text);
+    if (parsed == null) {
+      return (json: null, error: 'Ответ OpenAI не является валидным JSON');
+    }
+    return (json: parsed, error: null);
   }
 
   /// Быстрая проверка валидности API-ключа в Настройках

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'file_export_helper_stub.dart'
     if (dart.library.js_interop) 'file_export_helper_web.dart';
 
@@ -28,6 +30,19 @@ Future<void> exportJsonFile({
   return exportJsonFileImpl(
     filename: filename,
     jsonContent: jsonContent,
+    shareText: shareText,
+  );
+}
+
+/// Кроссплатформенный экспорт / отправка готовой PNG-карточки (Stories / Пост)
+Future<void> exportBinaryImageOrShare({
+  required String filename,
+  required Uint8List pngBytes,
+  String? shareText,
+}) {
+  return exportBinaryImageOrShareImpl(
+    filename: filename,
+    pngBytes: pngBytes,
     shareText: shareText,
   );
 }

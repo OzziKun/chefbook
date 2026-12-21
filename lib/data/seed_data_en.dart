@@ -9,7 +9,7 @@ import '../models/shopping_item.dart';
 /// language during onboarding or on non-RU devices swaps seed data seamlessly).
 abstract final class ChefSeedDataEn {
   static List<Recipe> buildSeedRecipes() {
-    final now = DateTime.now().toUtc();
+    final now = DateTime.utc(2024, 1, 1);
     return [
       // 0. Signature Dessert: Zucchini Brownies (Gluten-Free) with real photo
       Recipe(
@@ -548,7 +548,7 @@ abstract final class ChefSeedDataEn {
   }
 
   static List<ChefNote> buildSeedNotes() {
-    final now = DateTime.now().toUtc();
+    final now = DateTime.utc(2024, 1, 1);
     return [
       ChefNote(
         id: 'note_steaks_temp',

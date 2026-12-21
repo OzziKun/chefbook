@@ -148,6 +148,8 @@ class AppSettings {
   final String storagePreference; // 'local' | 'google_drive' | 'icloud'
   final bool developerModeEnabled;
   final String? searchProxyUrl;
+  final int freeAiCreditsRemaining;
+  final bool isChefBookPro;
 
   const AppSettings({
     this.themeMode = AppThemeMode.dark,
@@ -175,14 +177,18 @@ class AppSettings {
     this.customUpdateManifestUrl,
     this.autoCheckUpdates = true,
     this.hasCompletedOnboarding = false,
-    this.cookingMode = cookingModePro,
+    this.cookingMode = cookingModeHome,
     this.storagePreference = storageLocal,
     this.developerModeEnabled = false,
     this.searchProxyUrl = defaultSearchProxyUrl,
+    this.freeAiCreditsRemaining = 5,
+    this.isChefBookPro = false,
   }) : recipeViewMode = recipeViewMode ??
             (defaultGridView ? RecipeViewMode.grid : RecipeViewMode.list);
 
   bool get hasAiKey => aiApiKey.trim().isNotEmpty;
+  bool get hasProAiAccess => hasAiKey || isChefBookPro;
+  bool get hasAiAccessOrTrial => hasProAiAccess || freeAiCreditsRemaining > 0;
   bool get hasSearchProxy =>
       searchProxyUrl != null && searchProxyUrl!.trim().isNotEmpty;
   bool get isEnglish => localeCode == 'en';
@@ -204,8 +210,8 @@ class AppSettings {
   }
 
   static String normalizeCookingMode(String? raw) {
-    final mode = (raw ?? cookingModePro).trim().toLowerCase();
-    return mode == cookingModeHome ? cookingModeHome : cookingModePro;
+    final mode = (raw ?? '').trim().toLowerCase();
+    return mode == cookingModePro ? cookingModePro : cookingModeHome;
   }
 
   static String normalizeStoragePreference(String? raw) {
@@ -248,6 +254,8 @@ class AppSettings {
     bool? developerModeEnabled,
     String? searchProxyUrl,
     bool clearSearchProxyUrl = false,
+    int? freeAiCreditsRemaining,
+    bool? isChefBookPro,
   }) {
     final nextViewMode = recipeViewMode ??
         (defaultGridView != null
@@ -301,6 +309,9 @@ class AppSettings {
       searchProxyUrl: clearSearchProxyUrl
           ? null
           : (searchProxyUrl ?? this.searchProxyUrl),
+      freeAiCreditsRemaining:
+          freeAiCreditsRemaining ?? this.freeAiCreditsRemaining,
+      isChefBookPro: isChefBookPro ?? this.isChefBookPro,
     );
   }
 
@@ -338,6 +349,8 @@ class AppSettings {
         'storagePreference': storagePreference,
         'developerModeEnabled': developerModeEnabled,
         if (searchProxyUrl != null) 'searchProxyUrl': searchProxyUrl,
+        'freeAiCreditsRemaining': freeAiCreditsRemaining,
+        'isChefBookPro': isChefBookPro,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -355,6 +368,8 @@ class AppSettings {
       json['recipeViewMode']?.toString(),
       fallbackGrid: fallbackGrid,
     );
+    final rawCredits = json['freeAiCreditsRemaining'];
+    final parsedCredits = rawCredits is num ? rawCredits.toInt().clamp(0, 999) : 5;
     return AppSettings(
       themeMode: AppThemeMode.fromString(json['themeMode']?.toString()),
       localeCode: normalizeLocaleCode(json['localeCode']?.toString()),
@@ -396,6 +411,8 @@ class AppSettings {
           : (connectedEmail != null ? storageGoogleDrive : storageLocal),
       developerModeEnabled: json['developerModeEnabled'] == true,
       searchProxyUrl: hasProxyField ? rawProxy : defaultSearchProxyUrl,
+      freeAiCreditsRemaining: parsedCredits,
+      isChefBookPro: json['isChefBookPro'] == true,
     );
   }
 }

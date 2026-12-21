@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,10 +19,11 @@ import '../widgets/voice_dictation_sheet.dart';
 import 'recipe_detail_screen.dart';
 import 'recipe_editor_screen.dart';
 import 'recipe_preview_screen.dart';
+import 'settings_screen.dart';
 
-/// Экран импорта рецептов по ссылке (URL), из текста и встроенного поиска в интернете
+/// Экран импорта рецептов по ссылке (URL / TikTok / Reels / Shorts), из текста, поиска и по фото
 class ImportSearchScreen extends StatefulWidget {
-  final int initialTab; // 0 = По ссылке, 1 = Из текста, 2 = Поиск в интернете
+  final int initialTab; // 0 = По ссылке, 1 = Из текста, 2 = Поиск, 3 = По фото
   final String? initialUrl;
   final String? initialRawText;
   final bool autoStartImport;
@@ -39,7 +44,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
 
-  // Вкладка 1: URL
+  // Вкладка 1: URL / TikTok / Reels / Shorts
   final _urlCtrl = TextEditingController();
   bool _autoTranslate = false;
   bool _isImportingUrl = false;
@@ -57,15 +62,22 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
   List<RecipeSearchResult> _searchResults = [];
   String? _importingResultId;
 
+  // Вкладка 4: Сканер фото рецепта (книга, тетрадка, скриншот)
+  final List<({Uint8List bytes, String mimeType})> _scanImages = [];
+  bool _isScanningPhoto = false;
+  bool _scanTranslate = false;
+  String? _scanError;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 3,
+      length: 4,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 2),
+      initialIndex: widget.initialTab.clamp(0, 3),
     );
     _autoTranslate = context.read<AppProvider>().settings.autoTranslateImports;
+    _scanTranslate = _autoTranslate;
     _searchResults = CuratedSearchCatalog.searchLocalCurated('');
 
     if (widget.initialUrl != null && widget.initialUrl!.trim().isNotEmpty) {
@@ -108,10 +120,16 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
         title: Text(s.importSearchTitle),
         bottom: TabBar(
           controller: _tabController,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: [
             Tab(icon: const Icon(Icons.link_rounded, size: 18), text: s.tabByUrl),
             Tab(icon: const Icon(Icons.notes_rounded, size: 18), text: s.tabFromText),
             Tab(icon: const Icon(Icons.public_rounded, size: 18), text: s.tabWebSearch),
+            Tab(
+              icon: const Icon(Icons.document_scanner_rounded, size: 18),
+              text: s.isEn ? 'Photo scan' : 'По фото',
+            ),
           ],
         ),
       ),
@@ -124,6 +142,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
               _buildUrlTab(context, s),
               _buildRawTextTab(context, s),
               _buildWebSearchTab(context, s),
+              _buildPhotoScanTab(context, s),
             ],
           ),
         ),
@@ -148,7 +167,30 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
           s.pasteUrlDesc,
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final badge in [
+              'TikTok',
+              'Instagram Reels',
+              'YouTube Shorts',
+              s.isEn ? 'Websites' : 'Сайты',
+            ])
+              Chip(
+                visualDensity: VisualDensity.compact,
+                label: Text(
+                  badge,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
@@ -156,7 +198,8 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
                 controller: _urlCtrl,
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
-                  hintText: 'https://eda.ru/... / https://seriouseats.com/...',
+                  hintText:
+                      'https://tiktok.com/... / https://instagram.com/reel/... / https://eda.ru/...',
                   prefixIcon: Icon(Icons.link_rounded),
                 ),
               ),
@@ -953,6 +996,251 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ==================== ВКЛАДКА 4: СКАНЕР ФОТО РЕЦЕПТА ====================
+  Widget _buildPhotoScanTab(BuildContext context, AppStrings s) {
+    final provider = context.watch<AppProvider>();
+    final cs = Theme.of(context).colorScheme;
+    final hasKey = provider.settings.hasAiKey;
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          s.isEn
+              ? 'Scan a cookbook page, note or screenshot'
+              : 'Сканер книги, тетрадки или скриншота',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          s.isEn
+              ? 'Attach 1–3 photos of a recipe (or TikTok/Reels screenshot). AI will extract ingredients, steps, sections, and timers automatically.'
+              : 'Прикрепите 1–3 фото страницы книги, рукописной тетрадки или скриншот из TikTok/Reels. ИИ автоматически соберёт ингредиенты, шаги, разделы и таймеры.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (!kIsWeb)
+              FilledButton.tonalIcon(
+                onPressed: _scanImages.length >= 3 || _isScanningPhoto
+                    ? null
+                    : () => _pickScanImage(ImageSource.camera, s),
+                icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                label: Text(s.camera),
+              ),
+            FilledButton.tonalIcon(
+              onPressed: _scanImages.length >= 3 || _isScanningPhoto
+                  ? null
+                  : () => _pickScanImage(ImageSource.gallery, s),
+              icon: const Icon(Icons.photo_library_outlined, size: 18),
+              label: Text(s.galleryFile),
+            ),
+          ],
+        ),
+        if (_scanImages.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < _scanImages.length; i++)
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
+                      child: Image.memory(
+                        _scanImages[i].bytes,
+                        width: 104,
+                        height: 132,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned(
+                      top: 4,
+                      right: 4,
+                      child: IconButton.filledTonal(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _isScanningPhoto
+                            ? null
+                            : () => setState(() => _scanImages.removeAt(i)),
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(s.translateToRuSwitch),
+          subtitle: Text(
+            hasKey
+                ? '${provider.settings.aiProvider.label} (${provider.settings.aiModel})'
+                : (s.isEn
+                    ? 'AI API key required (configure in Settings)'
+                    : 'Нужен AI API-ключ (настраивается в Настройках)'),
+          ),
+          value: _scanTranslate,
+          onChanged: (v) => setState(() => _scanTranslate = v),
+        ),
+        if (!hasKey) ...[
+          const SizedBox(height: 6),
+          Card(
+            color: cs.secondaryContainer.withValues(alpha: 0.45),
+            child: ListTile(
+              leading: Icon(Icons.auto_awesome_rounded, color: cs.primary),
+              title: Text(
+                s.isEn
+                    ? 'Connect Gemini / OpenAI key'
+                    : 'Подключите ключ Gemini / OpenAI',
+              ),
+              subtitle: Text(
+                s.isEn
+                    ? 'Photo recipe scanning uses multimodal Vision AI.'
+                    : 'Распознавание фото работает через Vision AI. В v2.0 можно протестировать своим ключом.',
+              ),
+              trailing: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SettingsScreen(),
+                  ),
+                ),
+                child: Text(s.settings),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 52,
+          child: FilledButton.icon(
+            key: const Key('scan_photo_recipe_btn'),
+            onPressed: _isScanningPhoto || _scanImages.isEmpty
+                ? null
+                : () => _runPhotoScan(provider, s),
+            icon: _isScanningPhoto
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.auto_awesome_rounded),
+            label: Text(
+              _isScanningPhoto
+                  ? (s.isEn ? 'Scanning...' : 'Распознаём...')
+                  : (s.isEn
+                      ? 'Scan recipe from photo'
+                      : 'Распознать рецепт с фото'),
+            ),
+          ),
+        ),
+        if (_scanError != null) ...[
+          const SizedBox(height: 14),
+          Card(
+            color: cs.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                _scanError!,
+                style: TextStyle(color: cs.onErrorContainer),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _pickScanImage(ImageSource source, AppStrings s) async {
+    try {
+      final picker = ImagePicker();
+      final file = await picker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 82,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final name = file.name.toLowerCase();
+      final mime = name.endsWith('.png')
+          ? 'image/png'
+          : (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      if (!mounted) return;
+      setState(() {
+        if (_scanImages.length < 3) {
+          _scanImages.add((bytes: bytes, mimeType: mime));
+        }
+        _scanError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _scanError = s.isEn
+            ? 'Failed to pick photo: $e'
+            : 'Не удалось выбрать фото: $e';
+      });
+    }
+  }
+
+  Future<void> _runPhotoScan(AppProvider provider, AppStrings s) async {
+    if (!provider.settings.hasAiKey) {
+      setState(() {
+        _scanError = s.isEn
+            ? 'Add an AI API key in Settings to scan recipes from photos.'
+            : 'Добавьте AI API-ключ в Настройках для распознавания рецептов по фото.';
+      });
+      return;
+    }
+    setState(() {
+      _isScanningPhoto = true;
+      _scanError = null;
+    });
+    final payload = _scanImages
+        .map((img) => (
+              base64Data: base64Encode(img.bytes),
+              mimeType: img.mimeType,
+            ))
+        .toList();
+    final res = await provider.aiService.extractRecipeFromImages(
+      images: payload,
+      settings: provider.settings,
+      translateToTarget: _scanTranslate,
+      targetLocale: provider.settings.localeCode,
+    );
+    if (!mounted) return;
+    setState(() => _isScanningPhoto = false);
+    if (res.recipe == null) {
+      setState(() => _scanError = res.error);
+      return;
+    }
+    final scanned = res.recipe!;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RecipePreviewScreen(
+          item: RecipeSearchResult(
+            id: scanned.id,
+            title: scanned.title,
+            subtitle: scanned.description,
+            sourceName: s.isEn ? 'Photo Scan' : 'Сканер фото',
+            sourceUrl: '',
+            estimatedMinutes:
+                scanned.totalTimeMinutes > 0 ? scanned.totalTimeMinutes : null,
+            prebuiltRecipe: scanned,
+          ),
         ),
       ),
     );

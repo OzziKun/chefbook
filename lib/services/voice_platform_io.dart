@@ -214,6 +214,34 @@ class _IoVoicePlatformAdapter implements VoicePlatformAdapter {
   }
 
   @override
+  Future<void> speak(String text, {required String localeId}) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _ensureHandlerRegistered();
+    try {
+      await _channel.invokeMethod<void>('speak', {
+        'text': trimmed,
+        'localeId': localeId,
+      });
+    } on MissingPluginException {
+      // Ignore on unsupported desktop/tests.
+    } on PlatformException {
+      // Ignore transient TTS errors.
+    }
+  }
+
+  @override
+  Future<void> stopSpeaking() async {
+    try {
+      await _channel.invokeMethod<void>('stopSpeaking');
+    } on MissingPluginException {
+      // Ignore
+    } on PlatformException {
+      // Ignore
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
     if (_handlerRegistered) {

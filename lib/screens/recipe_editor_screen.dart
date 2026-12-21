@@ -1,22 +1,26 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../l10n/app_strings.dart';
+import '../models/category.dart';
 import '../models/ingredient.dart';
 import '../models/nutrition_info.dart';
 import '../models/recipe.dart';
 import '../models/recipe_book.dart';
 import '../models/recipe_step.dart';
+import '../models/recipe_tag.dart';
 import '../providers/app_provider.dart';
 import '../services/ingredient_parser.dart';
 import '../services/unit_converter_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/food_photo_studio_sheet.dart';
+import '../widgets/online_photo_search_sheet.dart';
 import '../widgets/recipe_cover.dart';
 
 /// Полный редактор техкарты рецепта / ЗАГОТОВКИ
@@ -196,106 +200,76 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
               children: [
-                // Блок обложки: фото / URL / 6 градиентов
+                // Компактная обложка: тап по превью или кнопка «Изменить обложку»
                 Card(
                   clipBehavior: Clip.antiAlias,
                   child: Column(
                     children: [
-                      SizedBox(
-                        height: 172,
-                        width: double.infinity,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            RecipeCover(
-                              recipe: previewRecipe,
-                              iconSize: 52,
-                              cacheWidth: 800,
-                            ),
-                            if (_photoBase64 != null || _photoUrl != null)
-                              Positioned(
-                                top: 8,
-                                right: 8,
-                                child: FilledButton.tonalIcon(
-                                  onPressed: () => setState(() {
-                                    _photoBase64 = null;
-                                    _photoUrl = null;
-                                  }),
-                                  icon: const Icon(Icons.close_rounded, size: 16),
-                                  label: Text(s.removePhoto),
-                                ),
+                      InkWell(
+                        onTap: () => _showCoverOptionsSheet(context, s),
+                        child: SizedBox(
+                          height: 168,
+                          width: double.infinity,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              RecipeCover(
+                                recipe: previewRecipe,
+                                iconSize: 52,
+                                cacheWidth: 800,
                               ),
-                          ],
+                              if (_photoBase64 != null || _photoUrl != null)
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: IconButton.filledTonal(
+                                    tooltip: s.removePhoto,
+                                    onPressed: () => setState(() {
+                                      _photoBase64 = null;
+                                      _photoUrl = null;
+                                    }),
+                                    icon: const Icon(Icons.close_rounded,
+                                        size: 18),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        child: Row(
                           children: [
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                FilledButton.tonalIcon(
-                                  onPressed: () =>
-                                      _pickPhoto(ImageSource.gallery, s),
-                                  icon: const Icon(Icons.photo_library_outlined,
-                                      size: 18),
-                                  label: Text(s.galleryFile),
+                            Expanded(
+                              child: FilledButton.tonalIcon(
+                                key: const Key('change_cover_btn'),
+                                onPressed: () =>
+                                    _showCoverOptionsSheet(context, s),
+                                icon: const Icon(
+                                  Icons.photo_camera_outlined,
+                                  size: 18,
                                 ),
-                                if (!kIsWeb)
-                                  FilledButton.tonalIcon(
-                                    onPressed: () =>
-                                        _pickPhoto(ImageSource.camera, s),
-                                    icon: const Icon(Icons.camera_alt_outlined,
-                                        size: 18),
-                                    label: Text(s.camera),
-                                  ),
-                                OutlinedButton.icon(
-                                  onPressed: () => _promptPhotoUrl(s),
-                                  icon: const Icon(Icons.link_rounded, size: 18),
-                                  label: Text(s.photoUrlBtn),
+                                label: Text(
+                                  s.isEn ? 'Change cover' : 'Изменить обложку',
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: () => _pickChefLabelCover(s),
-                                  icon: const Icon(Icons.liquor_rounded, size: 18),
-                                  label: Text(s.chefLabelCoverBtn),
-                                ),
-                              ],
+                              ),
                             ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              alignment: WrapAlignment.center,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                Text(
-                                  s.placeholderColor,
-                                  style: Theme.of(context).textTheme.bodySmall,
+                            const SizedBox(width: 10),
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient:
+                                    ChefCardGradients.byIndex(_colorIndex),
+                                border: Border.all(
+                                  color: cs.outlineVariant,
+                                  width: 1.5,
                                 ),
-                                for (var i = 0;
-                                    i < ChefCardGradients.presets.length;
-                                    i++)
-                                  GestureDetector(
-                                    onTap: () =>
-                                        setState(() => _colorIndex = i),
-                                    child: Container(
-                                      width: 26,
-                                      height: 26,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        gradient: ChefCardGradients.byIndex(i),
-                                        border: Border.all(
-                                          color: _colorIndex == i
-                                              ? cs.onSurface
-                                              : Colors.transparent,
-                                          width: 2.5,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
@@ -326,31 +300,32 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                   ),
                 ),
 
-                const SizedBox(height: 12),
-
-                Card(
-                  color: _isPrep ? sem.prepBadgeBg : cs.surfaceContainerLow,
-                  child: SwitchListTile(
-                    title: Text(
-                      s.isPrepSwitchTitle,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: _isPrep ? sem.prepBadge : cs.onSurface,
-                          ),
+                if (provider.settings.isProMode || _isPrep) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    color: _isPrep ? sem.prepBadgeBg : cs.surfaceContainerLow,
+                    child: SwitchListTile(
+                      title: Text(
+                        s.isPrepSwitchTitle,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              color: _isPrep ? sem.prepBadge : cs.onSurface,
+                            ),
+                      ),
+                      subtitle: Text(s.isPrepSwitchSubtitle),
+                      secondary: Icon(
+                        Icons.layers_rounded,
+                        color: _isPrep ? sem.prepBadge : cs.onSurfaceVariant,
+                      ),
+                      value: _isPrep,
+                      onChanged: (v) {
+                        setState(() {
+                          _isPrep = v;
+                          if (v) _categoryIds.add('cat_prep');
+                        });
+                      },
                     ),
-                    subtitle: Text(s.isPrepSwitchSubtitle),
-                    secondary: Icon(
-                      Icons.layers_rounded,
-                      color: _isPrep ? sem.prepBadge : cs.onSurfaceVariant,
-                    ),
-                    value: _isPrep,
-                    onChanged: (v) {
-                      setState(() {
-                        _isPrep = v;
-                        if (v) _categoryIds.add('cat_prep');
-                      });
-                    },
                   ),
-                ),
+                ],
 
                 const SizedBox(height: 14),
 
@@ -387,93 +362,55 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _yieldCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: s.yieldFieldLabel,
-                          suffixText: s.gUnit,
-                          hintText: s.autoHint,
+                    if (provider.settings.isProMode ||
+                        _isPrep ||
+                        _yieldCtrl.text.trim().isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _yieldCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: s.yieldFieldLabel,
+                            suffixText: s.gUnit,
+                            hintText: s.autoHint,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 16),
-
-                if (provider.books.length > 1) ...[
-                  Text(s.recipeBookFieldLabel,
-                      style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final b in provider.books)
-                        ChoiceChip(
-                          label: Text(provider.bookDisplayName(b)),
-                          selected: _bookId == b.id,
-                          onSelected: (_) => setState(() => _bookId = b.id),
-                        ),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-
-                Text(s.categoriesLabel,
-                    style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final cat in provider.categories)
-                      FilterChip(
-                        label: Text(s.categoryName(cat.id, cat.name)),
-                        selected: _categoryIds.contains(cat.id),
-                        onSelected: (sel) {
-                          setState(() {
-                            if (sel) {
-                              _categoryIds.add(cat.id);
-                            } else {
-                              _categoryIds.remove(cat.id);
-                            }
-                          });
-                        },
-                      ),
                   ],
                 ),
 
                 const SizedBox(height: 14),
 
-                Text(s.tagsLabel,
-                    style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final tag in provider.tags)
-                      FilterChip(
-                        label: Text('#${tag.name}'),
-                        selected: _tagIds.contains(tag.id),
-                        onSelected: (sel) {
-                          setState(() {
-                            if (sel) {
-                              _tagIds.add(tag.id);
-                            } else {
-                              _tagIds.remove(tag.id);
-                            }
-                          });
-                        },
-                      ),
-                  ],
-                ),
+                if (provider.books.length > 1) ...[
+                  Text(s.recipeBookFieldLabel,
+                      style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final b in provider.books)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(provider.bookDisplayName(b)),
+                              selected: _bookId == b.id,
+                              onSelected: (_) =>
+                                  setState(() => _bookId = b.id),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
 
-                const SizedBox(height: 22),
+                // Компактный сворачиваемый блок «Категории и метки»
+                _buildCompactCategoriesAndTagsCard(context, provider, cs, s),
+
+                const SizedBox(height: 20),
 
                 Row(
                   children: [
@@ -492,19 +429,20 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                       icon: const Icon(Icons.segment_rounded, size: 17),
                       label: Text(s.addSectionBtn),
                     ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                    if (provider.settings.isProMode || _isPrep)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => _openSubRecipePicker(provider, s),
+                        icon: Icon(Icons.layers_rounded,
+                            size: 17, color: sem.prepBadge),
+                        label: Text(
+                          s.addSubRecipeBtn,
+                          style: TextStyle(color: sem.prepBadge),
+                        ),
                       ),
-                      onPressed: () => _openSubRecipePicker(provider, s),
-                      icon: Icon(Icons.layers_rounded,
-                          size: 17, color: sem.prepBadge),
-                      label: Text(
-                        s.addSubRecipeBtn,
-                        style: TextStyle(color: sem.prepBadge),
-                      ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -775,11 +713,15 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
                         key: ValueKey(
                           'unit_${item.id}_${s.localeCode}_$currentUnit',
                         ),
+                        isExpanded: true,
                         initialValue: currentUnit,
                         decoration: InputDecoration(labelText: s.unitShortLabel),
                         items: [
                           for (final u in unitOptions)
-                            DropdownMenuItem(value: u, child: Text(u)),
+                            DropdownMenuItem(
+                              value: u,
+                              child: Text(u, overflow: TextOverflow.ellipsis),
+                            ),
                         ],
                         onChanged: (v) {
                           if (v != null) setState(() => item.unit = v);
@@ -1563,6 +1505,289 @@ class _RecipeEditorScreenState extends State<RecipeEditorScreen> {
     if (!mounted) return;
     Navigator.pop(context, recipe);
   }
+
+  Future<void> _showCoverOptionsSheet(
+    BuildContext context,
+    AppStrings s,
+  ) async {
+    final cs = Theme.of(context).colorScheme;
+    final hasPhoto = _photoBase64 != null || _photoUrl != null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                s.isEn ? 'Recipe cover' : 'Обложка рецепта',
+                style: Theme.of(ctx).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    s.isEn ? 'Background gradient' : 'Фон без фото',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var i = 0; i < ChefCardGradients.presets.length; i++)
+                          GestureDetector(
+                            onTap: () {
+                              setState(() => _colorIndex = i);
+                              Navigator.pop(ctx);
+                            },
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: ChefCardGradients.byIndex(i),
+                                border: Border.all(
+                                  color: _colorIndex == i
+                                      ? cs.onSurface
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              ListTile(
+                key: const Key('cover_opt_search_online'),
+                leading: Icon(Icons.image_search_rounded, color: cs.primary),
+                title: Text(
+                  s.isEn ? 'Search photo online' : 'Найти фото в интернете',
+                ),
+                subtitle: Text(
+                  s.isEn
+                      ? '1000.menu, Wikimedia Commons, TheMealDB'
+                      : 'Бесплатный поиск без утяжеления бэкапа',
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final url = await OnlinePhotoSearchSheet.show(
+                    context,
+                    initialQuery: _titleCtrl.text.trim(),
+                  );
+                  if (url != null && mounted) {
+                    setState(() {
+                      _photoUrl = url;
+                      _photoBase64 = null;
+                    });
+                  }
+                },
+              ),
+              ListTile(
+                key: const Key('cover_opt_ai_studio'),
+                leading: Icon(Icons.auto_awesome_rounded, color: cs.primary),
+                title: Text(
+                  s.isEn
+                      ? 'AI Photo Studio (Before / After)'
+                      : 'Улучшить фото с ИИ (До / После)',
+                ),
+                subtitle: Text(
+                  s.isEn
+                      ? 'Warm restaurant lighting & color presets'
+                      : 'Ресторанный свет и живой слайдер сравнения',
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  Uint8List? initial;
+                  if (_photoBase64 != null && _photoBase64!.isNotEmpty) {
+                    try {
+                      initial = base64Decode(_photoBase64!);
+                    } catch (_) {}
+                  }
+                  final enhanced = await FoodPhotoStudioSheet.show(
+                    context,
+                    initialBytes: initial,
+                    returnEnhancedBytes: true,
+                  );
+                  if (enhanced != null && mounted) {
+                    setState(() {
+                      _photoBase64 = base64Encode(enhanced);
+                      _photoUrl = null;
+                    });
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: Text(s.galleryFile),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickPhoto(ImageSource.gallery, s);
+                },
+              ),
+              if (!kIsWeb)
+                ListTile(
+                  leading: const Icon(Icons.camera_alt_outlined),
+                  title: Text(s.camera),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pickPhoto(ImageSource.camera, s);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.liquor_rounded),
+                title: Text(s.chefLabelCoverBtn),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickChefLabelCover(s);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.link_rounded),
+                title: Text(s.photoUrlBtn),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _promptPhotoUrl(s);
+                },
+              ),
+              if (hasPhoto)
+                ListTile(
+                  leading: Icon(Icons.delete_outline_rounded, color: cs.error),
+                  title: Text(
+                    s.removePhoto,
+                    style: TextStyle(color: cs.error),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    setState(() {
+                      _photoBase64 = null;
+                      _photoUrl = null;
+                    });
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactCategoriesAndTagsCard(
+    BuildContext context,
+    AppProvider provider,
+    ColorScheme cs,
+    AppStrings s,
+  ) {
+    final selectedCats = provider.categories
+        .where((c) => _categoryIds.contains(c.id))
+        .toList();
+    final selectedTags =
+        provider.tags.where((t) => _tagIds.contains(t.id)).toList();
+
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
+        onTap: () => _openCategoriesAndTagsSheet(context, provider, s),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.label_outline_rounded, size: 18, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      s.isEn ? 'Categories & tags' : 'Категории и метки',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  TextButton.icon(
+                    key: const Key('open_categories_tags_sheet_btn'),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () =>
+                        _openCategoriesAndTagsSheet(context, provider, s),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: Text(s.isEn ? 'Edit' : 'Настроить'),
+                  ),
+                ],
+              ),
+              if (selectedCats.isEmpty && selectedTags.isEmpty)
+                Text(
+                  s.isEn
+                      ? 'Tap to select categories or tags'
+                      : 'Нажмите, чтобы выбрать категории или метки',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: cs.onSurfaceVariant),
+                )
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final cat in selectedCats)
+                      InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(s.categoryName(cat.id, cat.name)),
+                        onDeleted: () =>
+                            setState(() => _categoryIds.remove(cat.id)),
+                      ),
+                    for (final tag in selectedTags)
+                      InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('#${tag.name}'),
+                        onDeleted: () => setState(() => _tagIds.remove(tag.id)),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCategoriesAndTagsSheet(
+    BuildContext context,
+    AppProvider provider,
+    AppStrings s,
+  ) async {
+    final result = await showModalBottomSheet<
+        ({Set<String> categoryIds, Set<String> tagIds})>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _CategoriesAndTagsSheet(
+        bookId: _bookId,
+        initialCategoryIds: _categoryIds,
+        initialTagIds: _tagIds,
+      ),
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _categoryIds = result.categoryIds;
+        _tagIds = result.tagIds;
+      });
+    }
+  }
 }
 
 class _EditableIngredient {
@@ -1724,6 +1949,334 @@ class _SectionNameDialogState extends State<_SectionNameDialog> {
           child: Text(s.add),
         ),
       ],
+    );
+  }
+}
+
+class _CategoriesAndTagsSheet extends StatefulWidget {
+  final String bookId;
+  final Set<String> initialCategoryIds;
+  final Set<String> initialTagIds;
+
+  const _CategoriesAndTagsSheet({
+    required this.bookId,
+    required this.initialCategoryIds,
+    required this.initialTagIds,
+  });
+
+  @override
+  State<_CategoriesAndTagsSheet> createState() =>
+      _CategoriesAndTagsSheetState();
+}
+
+class _CategoriesAndTagsSheetState extends State<_CategoriesAndTagsSheet> {
+  static const _uuid = Uuid();
+  final _searchCtrl = TextEditingController();
+  late final Set<String> _selectedCatIds;
+  late final Set<String> _selectedTagIds;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCatIds = Set<String>.from(widget.initialCategoryIds);
+    _selectedTagIds = Set<String>.from(widget.initialTagIds);
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<String?> _promptName(BuildContext context, AppStrings s, String title) {
+    final ctrl = TextEditingController(text: _searchCtrl.text.trim());
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: s.isEn ? 'Name' : 'Название',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: Text(s.add),
+          ),
+        ],
+      ),
+    ).whenComplete(ctrl.dispose);
+  }
+
+  Future<void> _createCategoryInline(AppProvider provider, AppStrings s) async {
+    var name = _searchCtrl.text.trim();
+    if (name.isEmpty) {
+      name = (await _promptName(
+            context,
+            s,
+            s.isEn ? 'New category' : 'Новая категория',
+          )) ??
+          '';
+    }
+    if (name.isEmpty) return;
+    final cat = Category(
+      id: 'cat_${_uuid.v4().substring(0, 8)}',
+      name: name,
+      iconName: 'restaurant',
+      colorValue: 0xFFF06A3E,
+    );
+    await provider.saveCategory(cat);
+    if (!mounted) return;
+    setState(() {
+      _selectedCatIds.add(cat.id);
+      _searchCtrl.clear();
+    });
+  }
+
+  Future<void> _createTagInline(AppProvider provider, AppStrings s) async {
+    var name = _searchCtrl.text.trim().replaceFirst(RegExp(r'^#+'), '');
+    if (name.isEmpty) {
+      name = (await _promptName(
+            context,
+            s,
+            s.isEn ? 'New tag' : 'Новая метка',
+          )) ??
+          '';
+      name = name.replaceFirst(RegExp(r'^#+'), '').trim();
+    }
+    if (name.isEmpty) return;
+    final tag = RecipeTag(
+      id: 'tag_${_uuid.v4().substring(0, 8)}',
+      name: name,
+      colorValue: 0xFF2DD4BF,
+    );
+    await provider.saveTag(tag);
+    if (!mounted) return;
+    setState(() {
+      _selectedTagIds.add(tag.id);
+      _searchCtrl.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<AppProvider>();
+    final s = AppStrings.forCode(provider.settings.localeCode);
+    final cs = Theme.of(context).colorScheme;
+    final query = _searchCtrl.text.trim().toLowerCase();
+
+    final bookCatIds = {
+      for (final c in provider.categoriesForBook(widget.bookId)) c.id,
+    };
+    final bookTagIds = {
+      for (final t in provider.tagsForBook(widget.bookId)) t.id,
+    };
+
+    final filteredCats = provider.categories.where((c) {
+      if (query.isEmpty) return true;
+      final label = s.categoryName(c.id, c.name).toLowerCase();
+      return label.contains(query) || c.name.toLowerCase().contains(query);
+    }).toList();
+    final filteredTags = provider.tags.where((t) {
+      if (query.isEmpty) return true;
+      return t.name.toLowerCase().contains(query);
+    }).toList();
+
+    final catsInBook =
+        filteredCats.where((c) => bookCatIds.contains(c.id)).toList();
+    final catsOther =
+        filteredCats.where((c) => !bookCatIds.contains(c.id)).toList();
+    final tagsInBook =
+        filteredTags.where((t) => bookTagIds.contains(t.id)).toList();
+    final tagsOther =
+        filteredTags.where((t) => !bookTagIds.contains(t.id)).toList();
+
+    Widget buildCatWrap(List<Category> list) => Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final cat in list)
+              FilterChip(
+                label: Text(s.categoryName(cat.id, cat.name)),
+                selected: _selectedCatIds.contains(cat.id),
+                onSelected: (sel) => setState(() {
+                  if (sel) {
+                    _selectedCatIds.add(cat.id);
+                  } else {
+                    _selectedCatIds.remove(cat.id);
+                  }
+                }),
+              ),
+          ],
+        );
+
+    Widget buildTagWrap(List<RecipeTag> list) => Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final tag in list)
+              FilterChip(
+                label: Text('#${tag.name}'),
+                selected: _selectedTagIds.contains(tag.id),
+                onSelected: (sel) => setState(() {
+                  if (sel) {
+                    _selectedTagIds.add(tag.id);
+                  } else {
+                    _selectedTagIds.remove(tag.id);
+                  }
+                }),
+              ),
+          ],
+        );
+
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.78,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        s.isEn ? 'Categories & tags' : 'Категории и метки',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    FilledButton(
+                      key: const Key('categories_tags_done_btn'),
+                      onPressed: () => Navigator.pop(context, (
+                        categoryIds: _selectedCatIds,
+                        tagIds: _selectedTagIds,
+                      )),
+                      child: Text(s.done),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('cat_tag_search_field'),
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    hintText: s.isEn
+                        ? 'Search or type a new name...'
+                        : 'Поиск или название новой метки...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    isDense: true,
+                    suffixIcon: _searchCtrl.text.isNotEmpty
+                        ? IconButton(
+                            onPressed: () => setState(() => _searchCtrl.clear()),
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                          )
+                        : null,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('inline_create_category_btn'),
+                      onPressed: () => _createCategoryInline(provider, s),
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: Text(
+                        s.isEn ? '+ Category' : '+ Категория',
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('inline_create_tag_btn'),
+                      onPressed: () => _createTagInline(provider, s),
+                      icon: const Icon(Icons.tag_rounded, size: 16),
+                      label: Text(
+                        s.isEn ? '+ Tag' : '+ Метка',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  s.categoriesLabel,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                if (catsInBook.isNotEmpty) ...[
+                  Text(
+                    s.isEn ? 'In this book' : 'В этой книге',
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: cs.primary),
+                  ),
+                  const SizedBox(height: 6),
+                  buildCatWrap(catsInBook),
+                  const SizedBox(height: 10),
+                ],
+                if (catsOther.isNotEmpty) ...[
+                  if (catsInBook.isNotEmpty)
+                    Text(
+                      s.isEn ? 'Other' : 'Остальные',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  const SizedBox(height: 6),
+                  buildCatWrap(catsOther),
+                ],
+                const SizedBox(height: 18),
+                Text(
+                  s.tagsLabel,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                if (tagsInBook.isNotEmpty) ...[
+                  Text(
+                    s.isEn ? 'In this book' : 'В этой книге',
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: cs.primary),
+                  ),
+                  const SizedBox(height: 6),
+                  buildTagWrap(tagsInBook),
+                  const SizedBox(height: 10),
+                ],
+                if (tagsOther.isNotEmpty) ...[
+                  if (tagsInBook.isNotEmpty)
+                    Text(
+                      s.isEn ? 'Other' : 'Остальные',
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  const SizedBox(height: 6),
+                  buildTagWrap(tagsOther),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

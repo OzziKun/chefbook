@@ -52,5 +52,8 @@ abstract class VoicePlatformAdapter {
   Future<VoiceRecordedAudio?> stopAudioRecording();
   Future<void> cancelAudioRecording();
 
+  Future<void> speak(String text, {required String localeId});
+  Future<void> stopSpeaking();
+
   Future<void> dispose();
 }

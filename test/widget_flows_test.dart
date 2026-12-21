@@ -39,7 +39,7 @@ Future<({AppProvider app, TimerProvider timers})> _pumpChefBook(
     storage: provider.storage,
   );
   await provider.initialize(systemLanguageCode: 'ru');
-  await provider.completeOnboarding();
+  await provider.completeOnboarding(cookingMode: AppSettings.cookingModePro);
   await timerProvider.initialize();
   addTearDown(() {
     timerProvider.dispose();
@@ -432,7 +432,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Проверить обновления'), findsOneWidget);
-        expect(find.text('ChefBook v1.4.2'), findsOneWidget);
+        expect(find.text('ChefBook v2.0.0'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Switch locale to EN while on SyncScreen and verify zero jargon & zero overflow

@@ -13,6 +13,7 @@ import '../models/recipe.dart';
 import '../models/recipe_step.dart';
 import '../utils/cp1251_decoder.dart';
 import '../utils/isolate_runner.dart';
+import '../utils/viral_share_codec.dart';
 import 'ai_service.dart';
 import 'ingredient_parser.dart';
 import 'unit_converter_service.dart';
@@ -106,11 +107,78 @@ class RecipeImporterService {
         : null;
 
     try {
+      // 0. Мгновенный импорт живой ссылки ChefBook («ИЗИ, лови!» `/r/#r=...`)
+      final viralCard = ViralShareCodec.tryDecode(url);
+      if (viralCard != null) {
+        log('Импортирована живая карточка ChefBook');
+        return RecipeImportResult(
+          recipe: viralCard.recipe,
+          progressSteps: stepsLog,
+        );
+      }
+
       final normalizedUrl = _normalizeUrl(url);
       if (normalizedUrl == null) {
         return RecipeImportResult(
           progressSteps: stepsLog,
           error: 'Некорректная ссылка. Укажите URL, начинающийся с https://',
+        );
+      }
+
+      // 0b. Соцсети (TikTok / Instagram Reels / YouTube Shorts / Pinterest)
+      if (isSocialVideoUrl(normalizedUrl)) {
+        log('Извлечение описания из соцсети / видео...');
+        final social = await extractSocialVideoContent(
+          normalizedUrl,
+          searchProxyUrl: settings.searchProxyUrl,
+        );
+        final combinedText = [
+          if (social.title.trim().isNotEmpty) social.title.trim(),
+          if (social.caption.trim().isNotEmpty &&
+              social.caption.trim() != social.title.trim())
+            social.caption.trim(),
+        ].join('\n\n').trim();
+
+        if (combinedText.isEmpty) {
+          return RecipeImportResult(
+            progressSteps: stepsLog,
+            error: settings.isEnglish
+                ? 'Could not read recipe text from this video link (login wall or recipe is spoken in audio). Paste the caption, scan a screenshot, or dictate it with Voice.'
+                : 'Не удалось прочитать текст рецепта из этого видео (возможно, закрытый профиль или рецепт проговорён голосом). Вставьте описание, загрузите скриншот во вкладке «По фото» или надиктуйте голосом.',
+          );
+        }
+
+        Recipe? draft;
+        var usedAi = false;
+        if (settings.hasAiKey) {
+          log('Структурирование рецепта из соцсети через ${settings.aiProvider.label}...');
+          draft = await _aiService.extractOrTranslateRecipe(
+            rawContent: combinedText,
+            settings: settings,
+            sourceUrl: normalizedUrl,
+            photoUrl: social.thumbnailUrl,
+            translateToRussian: effectiveLocale == 'ru',
+            targetLocale: effectiveLocale,
+          );
+          if (draft != null) usedAi = true;
+        }
+        draft ??= parsePlainTextToRecipe(combinedText).copyWith(
+          sourceUrl: normalizedUrl,
+          photoUrl: social.thumbnailUrl,
+          isImported: true,
+        );
+        return RecipeImportResult(
+          recipe: draft.copyWith(
+            sourceUrl: draft.sourceUrl ?? normalizedUrl,
+            photoUrl: (draft.photoUrl == null || draft.photoUrl!.isEmpty)
+                ? social.thumbnailUrl
+                : draft.photoUrl,
+            isImported: true,
+          ),
+          progressSteps: stepsLog,
+          usedAiFallback: usedAi,
+          translatedToRussian: usedAi && effectiveLocale == 'ru',
+          translatedToLocale: usedAi ? effectiveLocale : null,
         );
       }
 
@@ -1445,5 +1513,189 @@ class RecipeImporterService {
       resp.bodyBytes,
       contentTypeHeader: resp.headers['content-type'],
     );
+  }
+
+  /// Определяет ссылки на видео-соцсети (TikTok, Instagram Reels, YouTube Shorts, VK Клипы, Pinterest).
+  static bool isSocialVideoUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('tiktok.com') ||
+        lower.contains('vm.tiktok.com') ||
+        lower.contains('instagram.com/reel') ||
+        lower.contains('instagram.com/p/') ||
+        lower.contains('instagram.com/tv/') ||
+        lower.contains('youtube.com/shorts') ||
+        lower.contains('youtube.com/watch') ||
+        lower.contains('youtu.be/') ||
+        lower.contains('vk.com/clip') ||
+        lower.contains('vkvideo.ru') ||
+        lower.contains('pinterest.') ||
+        lower.contains('pin.it');
+  }
+
+  /// Извлечь заголовок, описание и обложку видео/поста из TikTok, YouTube Shorts, Instagram Reels.
+  Future<({String title, String caption, String? thumbnailUrl, String? authorName})>
+      extractSocialVideoContent(
+    String url, {
+    String? searchProxyUrl,
+    bool isWebOverride = kIsWeb,
+  }) async {
+    final lower = url.toLowerCase();
+    final cleanProxy = _normalizeProxyBase(searchProxyUrl);
+
+    String title = '';
+    String caption = '';
+    String? thumbnailUrl;
+    String? authorName;
+
+    // 1. Попытка через Cloudflare Worker `/social?url=...` (актуально на Web PWA и как фолбэк)
+    if (isWebOverride && cleanProxy != null) {
+      try {
+        final resp = await _client
+            .get(Uri.parse('$cleanProxy/social?url=${Uri.encodeComponent(url)}'))
+            .timeout(const Duration(seconds: 12));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (decoded is Map) {
+            title = decoded['title']?.toString().trim() ?? '';
+            caption = decoded['caption']?.toString().trim() ?? '';
+            final t = decoded['thumbnailUrl']?.toString().trim();
+            if (t != null && t.startsWith('http')) thumbnailUrl = t;
+            final a = decoded['authorName']?.toString().trim();
+            if (a != null && a.isNotEmpty) authorName = a;
+            if (caption.isNotEmpty || title.isNotEmpty) {
+              return (
+                title: title,
+                caption: caption,
+                thumbnailUrl: thumbnailUrl,
+                authorName: authorName,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. TikTok oEmbed API
+    if (lower.contains('tiktok.com')) {
+      try {
+        final oembedUri = Uri.parse(
+          'https://www.tiktok.com/oembed?url=${Uri.encodeComponent(url)}',
+        );
+        final resp =
+            await _client.get(oembedUri).timeout(const Duration(seconds: 10));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final data = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (data is Map) {
+            title = data['title']?.toString().trim() ?? '';
+            caption = title;
+            final t = data['thumbnail_url']?.toString().trim();
+            if (t != null && t.startsWith('http')) thumbnailUrl = t;
+            final a = data['author_name']?.toString().trim();
+            if (a != null && a.isNotEmpty) authorName = a;
+          }
+        }
+      } catch (_) {}
+      if (caption.isNotEmpty || title.isNotEmpty) {
+        return (
+          title: title,
+          caption: caption,
+          thumbnailUrl: thumbnailUrl,
+          authorName: authorName,
+        );
+      }
+    }
+
+    // 3. YouTube Shorts / Watch (oEmbed + shortDescription)
+    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+      try {
+        final oembedUri = Uri.parse(
+          'https://www.youtube.com/oembed?url=${Uri.encodeComponent(url)}&format=json',
+        );
+        final resp =
+            await _client.get(oembedUri).timeout(const Duration(seconds: 10));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final data = jsonDecode(utf8.decode(resp.bodyBytes));
+          if (data is Map) {
+            title = data['title']?.toString().trim() ?? '';
+            final t = data['thumbnail_url']?.toString().trim();
+            if (t != null && t.startsWith('http')) thumbnailUrl = t;
+            final a = data['author_name']?.toString().trim();
+            if (a != null && a.isNotEmpty) authorName = a;
+          }
+        }
+      } catch (_) {}
+
+      final html = await fetchHtml(
+        url,
+        searchProxyUrl: searchProxyUrl,
+        isWebOverride: isWebOverride,
+      );
+      if (html != null && html.isNotEmpty) {
+        final sdMatch =
+            RegExp(r'"shortDescription":"((?:\\.|[^"\\])*)"').firstMatch(html);
+        if (sdMatch != null) {
+          try {
+            caption = jsonDecode('"${sdMatch.group(1)}"').toString().trim();
+          } catch (_) {}
+        }
+        if (caption.isEmpty) {
+          final doc = html_parser.parse(html);
+          caption = _extractMetaByPropOrName(doc, 'og:description') ??
+              _extractMetaByPropOrName(doc, 'description') ??
+              '';
+          thumbnailUrl ??= _extractMetaByPropOrName(doc, 'og:image');
+          if (title.isEmpty) {
+            title = _extractMetaByPropOrName(doc, 'og:title') ?? '';
+          }
+        }
+      }
+      return (
+        title: title,
+        caption: caption,
+        thumbnailUrl: thumbnailUrl,
+        authorName: authorName,
+      );
+    }
+
+    // 4. Instagram Reels / Posts / Pinterest / остальные соцсети (OG meta)
+    final html = await fetchHtml(
+      url,
+      searchProxyUrl: searchProxyUrl,
+      isWebOverride: isWebOverride,
+    );
+    if (html != null && html.isNotEmpty) {
+      final doc = html_parser.parse(html);
+      title = _extractMetaByPropOrName(doc, 'og:title') ?? '';
+      caption = _extractMetaByPropOrName(doc, 'og:description') ??
+          _extractMetaByPropOrName(doc, 'description') ??
+          '';
+      thumbnailUrl = _extractMetaByPropOrName(doc, 'og:image');
+      if (lower.contains('instagram.com') && caption.isNotEmpty) {
+        caption = caption
+            .replaceFirst(
+              RegExp(
+                r'^[\d.,KMB]+\s+likes?,\s*[\d.,KMB]+\s+comments?\s*-\s*[^:]+:\s*["«]?',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .replaceFirst(RegExp(r'["»]\s*$'), '')
+            .trim();
+      }
+    }
+
+    return (
+      title: title,
+      caption: caption,
+      thumbnailUrl: thumbnailUrl,
+      authorName: authorName,
+    );
+  }
+
+  static String? _extractMetaByPropOrName(dom.Document doc, String key) {
+    final el = doc.querySelector('meta[property="$key"]') ??
+        doc.querySelector('meta[name="$key"]');
+    final val = el?.attributes['content']?.trim();
+    return (val == null || val.isEmpty) ? null : val;
   }
 }

@@ -783,4 +783,207 @@ class RecipeSearchService {
     }
     return const ['cat_mains'];
   }
+
+  // ==================== ГИБРИДНЫЙ ПОИСК ФОТО БЛЮД ====================
+
+  /// Параллельный поиск фотографий готового блюда по бесплатным источникам:
+  /// 1) Cloudflare Worker `/photos` (1000.menu + опционально Pexels/Unsplash), с фолбэком на `/search` или прямой 1000.menu
+  /// 2) Wikimedia Commons Public API (CORS origin=*)
+  /// 3) TheMealDB Public API (с RU→EN словарём)
+  Future<List<DishPhotoSearchResult>> searchDishPhotos(
+    String query, {
+    String? searchProxyUrl,
+    bool isWebOverride = kIsWeb,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+
+    final proxyBase = normalizeProxyBase(searchProxyUrl);
+    final futures = <Future<List<DishPhotoSearchResult>>>[
+      if (proxyBase != null)
+        _searchPhotosViaProxy(proxyBase, trimmed)
+      else if (!isWebOverride)
+        _search1000MenuDirect(trimmed).then(
+          (items) => items
+              .where((r) => r.photoUrl != null && r.photoUrl!.startsWith('http'))
+              .map(
+                (r) => DishPhotoSearchResult(
+                  id: r.id,
+                  imageUrl: r.photoUrl!,
+                  thumbnailUrl: r.photoUrl!,
+                  title: r.title,
+                  sourceName: r.sourceName,
+                ),
+              )
+              .toList(),
+        )
+      else
+        Future.value(const <DishPhotoSearchResult>[]),
+      _searchWikimediaCommonsPhotos(trimmed),
+      _searchTheMealDb(trimmed).then(
+        (items) => items
+            .where((r) => r.photoUrl != null && r.photoUrl!.startsWith('http'))
+            .map(
+              (r) => DishPhotoSearchResult(
+                id: r.id,
+                imageUrl: r.photoUrl!,
+                thumbnailUrl: r.photoUrl!,
+                title: r.title,
+                sourceName: 'TheMealDB',
+              ),
+            )
+            .toList(),
+      ),
+    ];
+
+    final batches = await Future.wait(futures);
+    final seen = <String>{};
+    final results = <DishPhotoSearchResult>[];
+    for (final batch in batches) {
+      for (final item in batch) {
+        if (results.length >= 30) break;
+        final key = item.imageUrl.trim().toLowerCase();
+        if (key.isEmpty || !seen.add(key)) continue;
+        results.add(item);
+      }
+    }
+    return results;
+  }
+
+  Future<List<DishPhotoSearchResult>> _searchPhotosViaProxy(
+    String proxyBase,
+    String query,
+  ) async {
+    try {
+      final uri = Uri.parse(
+        '$proxyBase/photos?q=${Uri.encodeQueryComponent(query)}&limit=16',
+      );
+      final resp = await _client.get(uri).timeout(const Duration(seconds: 12));
+      if (resp.statusCode == 404) {
+        // Совместимость со старым задеплоенным воркером без /photos
+        final fallback = await _searchViaProxy(proxyBase, query);
+        return fallback
+            .where((r) => r.photoUrl != null && r.photoUrl!.startsWith('http'))
+            .map(
+              (r) => DishPhotoSearchResult(
+                id: r.id,
+                imageUrl: r.photoUrl!,
+                thumbnailUrl: r.photoUrl!,
+                title: r.title,
+                sourceName: r.sourceName,
+              ),
+            )
+            .toList();
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return const [];
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      final rawList = decoded is Map
+          ? (decoded['results'] as List<dynamic>? ?? const [])
+          : (decoded is List ? decoded : const []);
+      final results = <DishPhotoSearchResult>[];
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final map = Map<String, dynamic>.from(raw);
+        final imgUrl =
+            (map['imageUrl'] ?? map['photoUrl'])?.toString().trim() ?? '';
+        if (!imgUrl.startsWith('http')) continue;
+        final thumbUrl = map['thumbnailUrl']?.toString().trim();
+        results.add(
+          DishPhotoSearchResult(
+            id: map['id']?.toString().trim().isNotEmpty == true
+                ? map['id'].toString().trim()
+                : 'photo_${imgUrl.hashCode.abs()}',
+            imageUrl: imgUrl,
+            thumbnailUrl: (thumbUrl != null && thumbUrl.startsWith('http'))
+                ? thumbUrl
+                : imgUrl,
+            title: map['title']?.toString().trim() ?? query,
+            sourceName: map['sourceName']?.toString().trim().isNotEmpty == true
+                ? map['sourceName'].toString().trim()
+                : '1000.menu',
+          ),
+        );
+      }
+      return results;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<DishPhotoSearchResult>> _searchWikimediaCommonsPhotos(
+    String query,
+  ) async {
+    try {
+      final translated = CuratedSearchCatalog.translateQueryToEn(query);
+      final searchTerm =
+          translated.trim().isNotEmpty ? translated.trim() : query.trim();
+      final uri = Uri.parse(
+        'https://commons.wikimedia.org/w/api.php'
+        '?action=query&generator=search&gsrnamespace=6'
+        '&gsrsearch=${Uri.encodeQueryComponent(searchTerm)}'
+        '&gsrlimit=14&prop=imageinfo&iiprop=url&iiurlwidth=800'
+        '&format=json&origin=*',
+      );
+      final resp = await _client.get(uri).timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) return const [];
+      final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+      if (decoded is! Map) return const [];
+      final queryObj = decoded['query'];
+      if (queryObj is! Map) return const [];
+      final pages = queryObj['pages'];
+      if (pages is! Map) return const [];
+
+      final results = <DishPhotoSearchResult>[];
+      const blockedExt = ['.svg', '.tif', '.tiff', '.pdf', '.webm', '.ogg'];
+      for (final rawPage in pages.values) {
+        if (rawPage is! Map) continue;
+        final infoList = rawPage['imageinfo'];
+        if (infoList is! List || infoList.isEmpty || infoList.first is! Map) {
+          continue;
+        }
+        final info = Map<String, dynamic>.from(infoList.first as Map);
+        final fullUrl = info['url']?.toString().trim() ?? '';
+        final thumbUrl = info['thumburl']?.toString().trim() ?? fullUrl;
+        if (!thumbUrl.startsWith('http')) continue;
+        final lowerUrl = (fullUrl.isNotEmpty ? fullUrl : thumbUrl).toLowerCase();
+        if (blockedExt.any(lowerUrl.endsWith)) continue;
+
+        final rawTitle = rawPage['title']?.toString().trim() ?? '';
+        final cleanTitle = rawTitle
+            .replaceFirst(RegExp(r'^File:', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'\.[a-z0-9]{2,5}$', caseSensitive: false), '')
+            .replaceAll('_', ' ')
+            .trim();
+        results.add(
+          DishPhotoSearchResult(
+            id: 'wm_${rawPage['pageid'] ?? thumbUrl.hashCode.abs()}',
+            imageUrl: thumbUrl,
+            thumbnailUrl: thumbUrl,
+            title: cleanTitle.isNotEmpty ? cleanTitle : query,
+            sourceName: 'Wikimedia',
+          ),
+        );
+      }
+      return results;
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
+/// Результат онлайн-поиска фотографии блюда для обложки рецепта
+class DishPhotoSearchResult {
+  final String id;
+  final String imageUrl;
+  final String thumbnailUrl;
+  final String title;
+  final String sourceName;
+
+  const DishPhotoSearchResult({
+    required this.id,
+    required this.imageUrl,
+    required this.thumbnailUrl,
+    required this.title,
+    required this.sourceName,
+  });
 }

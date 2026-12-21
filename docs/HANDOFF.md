@@ -3,18 +3,21 @@
 > Compact source of truth for starting a fresh chat with minimal token usage. Keep under 120 lines. Never store secrets here.
 
 ## Current Release
-- **Version:** `v1.4.2` (build `11`), branch `main`
-- **Android APK (signed arm64):** `ChefBook-v1.4.2-arm64.apk` (`23.4 MB` / `23 441 223` bytes)
-  - Drive File ID: `1M-gcuFdGCh5Cp5k2TLZRseFYvFxNjIZi`
+- **Version:** `v2.0.0` (build `12`), branch `main`
+- **Android APK (signed arm64):** `ChefBook-v2.0.0-arm64.apk` (`23.6 MB` / `23 639 527` bytes)
+  - Drive File ID: `1HCgosmXbyYq11kujyPjdEmKsu4FUcrwi`
   - Signing SHA-1: `bca36ac16d99b84e087afd3e20ee0aa197f576d8`
-- **Web PWA & `/start/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form)
-- **Tests:** `flutter analyze` (0 issues), `flutter test` (108/108 passing)
-- **Shipped in `v1.4.2`:**
-  - Dual-mode voice dictation for recipes & notes: `Free` on-device STT + RU/EN culinary normalizer (default) and `AI Pro` audio-to-recipe (Gemini `inlineData` / OpenAI Whisper).
-  - Settings Voice card: Free/AI Pro toggle, inline AI provider/key/model controls synchronized with BYOK, and **Test Pro mode** button (`testVoiceProConnection`).
-  - Multi-section recipes (`section` on `Ingredient` & `RecipeStep`) across import, editor, viewer, shopping list & sharing, plus 1-tap **Extract to Prep**.
-  - Fixed Android/iOS URL import isolate hang, upgraded article-style HTML parsing (`ysia.ru`), and prioritized `EXTRA_TEXT` URLs in `ACTION_SEND`.
-  - Auto-translate on import defaults OFF (preserves source language & units) with bilingual RU ↔ EN toggle.
+- **Web PWA, `/start/` & `/r/`:** Deployed on GitHub Pages (`https://ozzikun.github.io/chefbook/start/`, EN/RU/TR + `#feedback` form, serverless viral cards at `https://ozzikun.github.io/chefbook/r/#r=...`)
+- **Tests:** `flutter analyze` (0 issues), `flutter test` (120/120 passing), `flutter build web --release --base-href /chefbook/` succeeded (Wasm dry-run green)
+- **Shipped in `v2.0.0`:**
+  - Consumer-first **`Home` default** (`cookingModeHome` in `AppSettings`) + **5 free AI trial credits** (`freeAiCreditsRemaining`, `isChefBookPro`, `hasProAiAccess`, `consumeFreeAiCreditIfNeeded()`).
+  - **Sync fixes (`v1.4.3` #1 & #2):** fixed `seedEpoch` (`2024-01-01`) + `isUntouchedSeedPayload()` replacing untouched demos on fresh-install cloud sync (`lastSyncAt == null`), and `_localMutationEpoch` re-merge guard preventing mid-sync deletion resurrection.
+  - **Compact `RecipeEditorScreen` (`v1.4.3` #3):** single `Change cover` button + cover options sheet (online search, AI Studio, gallery, camera, chef label, URL, gradients), 1-row horizontal Book chips, collapsible `Categories & tags` bottom sheet with live search, inline `+ Category` / `+ Tag`, and book-scoped grouping.
+  - **Hybrid Online Photo Search (`v1.4.3` #4):** Cloudflare Worker `/photos` (`1000.menu` + optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) + `Wikimedia Commons` + `TheMealDB` in `RecipeSearchService.searchDishPhotos` & `OnlinePhotoSearchSheet`.
+  - **Social Video Import & Photo Scanner:** `/social` Worker endpoint + `TikTok` oEmbed, `YouTube Shorts` oEmbed/`shortDescription`, `Instagram Reels` OG extraction; `ImportSearchScreen` expanded to 4 tabs (`Tab 3: Photo scan`, 1–3 photos via `AiService.extractRecipeFromImages`).
+  - **Native TTS & Hands-Free AI Cook Mode:** `speak`/`stopSpeaking` on `VoicePlatformAdapter` (Android `TextToSpeech`, iOS `AVSpeechSynthesizer`, Web `speechSynthesis`), `HandsFreeCommandParser` (RU/EN instant commands `$0`), `HandsFreeCookService` (offline scaled Q&A + AI Chef), and `HandsFreeCookScreen` (WakeLock, 68px nav buttons, Finish Dish card).
+  - **AI Food Photo Studio (Before/After):** `StudioFoodFilterEngine` (4 presets + PNG export via `dart:ui`), `AiService.enhanceDishPhotoStudio` (`gemini-2.5-flash-image` + Vision grading fallback), `FoodPhotoStudioSheet` with drag Before/After slider.
+  - **«ИЗИ, лови!» Viral Sharing:** `ViralShareCodec` (`#r=<base64url>`), serverless interactive web card (`web/r/index.html`, `styles.css`, `app.js`), `ViralRecipeShareSheet` (9:16 Stories / 4:5 Post PNG + live link + copy), `exportBinaryImageOrShare`, and `HomeShell` web/share viral link auto-import.
 
 ## Stable IDs & Constants
 - **GitHub:** `OzziKun/chefbook` (push via feature branch + PR; direct push to `main` is blocked by proxy)
@@ -26,18 +29,11 @@
   - `ChefBook_FUJI_EN.chefbook`: `13t_nBS2-vlZU18JLn04I-g1VVpNCoRuj`
 - **Public Google OAuth Web Client ID (embedded in `GoogleDriveSyncService.defaultWebClientId`):**
   `185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com`
-  *(Google Cloud Console: JS origin `https://ozzikun.github.io`, redirect URI `https://ozzikun.github.io/chefbook/`)*
 
-## Next Patch Queue
-- *(Empty — collect feedback from testers and `Feedback` sheet tab before starting next release.)*
-
-## Long-Term Roadmap (Future Versions & ChefBook Pro)
-- **ChefBook Pro Paywall Split (v2.0+):** Move **ALL AI features** into the paid **ChefBook Pro** tier — including AI Voice Recognition & Smart Structuring (keeping device STT + local parsing Free), AI URL/text import fallback, AI auto-translation, AI nutrition estimation, AI receipt/invoice OCR, and AI dish photos. Keep open for APK BYOK testing in `v1.4.2` until `v2.0`.
-- **Desktop / Web "Chef Expert" Mode:** Left resizable tree (`Books` -> `Dishes` & `Preps`), right dense TTK table (`Gross / Loss % / Net`) + bottom tabs (`Steps`, `Photo/Notes`, `TTK Print`), toggleable with card view on wide screens.
-- **TTK Print / PDF Export:** Clean A4 kitchen station sheet.
-- **Costing / Foodcost via Receipt & Invoice Photo:** Snap photo of supplier invoice or store receipt -> AI parses items, units, prices -> auto-updates ingredient prices and recalculates prep/dish cost.
-- **ChefBook Pro Cloud AI Photos:** AI dish photo generation & restaurant-style photo enhancement (Before/After) via server proxy.
-- **Google Play Store Prep:** Add `/privacy/` page on GitHub Pages, Play-Store build flag disabling in-app APK updater, build `.aab`, add Play App Signing SHA-1 to Google Cloud, move OAuth from `Testing` to `Production`, run 14-day closed test (12+ testers).
+## Pending Next Steps
+- **Optional Cloudflare Worker redeploy:** deploy updated `proxy/cloudflare-worker/worker.js` (`wrangler deploy`) to activate `/photos` (with optional `PEXELS_API_KEY` / `UNSPLASH_ACCESS_KEY`) and `/social` proxy endpoints on Web PWA.
+- **v2.5+ Chef OS Pro & B2B Teams (see `docs/roadmap/CHEFBOOK_MASTER_VISION.md`):** Invoice OCR + auto-foodcost, TTK PDF print, prepaid Restaurant Balance (`~$19–25/mo` base with 3 Chef seats + `$3/cook/mo` via web portal `chefbook.app/team`), station-scoped access, disabled sharing + `FLAG_SECURE` + dynamic watermark, cross-station black-box `П/Ф`, 24h encrypted offline cache separated from personal Google Drive, and Station Tablet Kiosk mode.
+- **Google Play Store Prep:** `/privacy/` page, Play build flag disabling in-app APK updater, `.aab` build, Play App Signing SHA-1, OAuth Production verification, 14-day closed test.
 
 ## Working Agreements
 - **Never edit client code without explicit user approval.** Collect issues -> discuss -> wait for go-ahead.
