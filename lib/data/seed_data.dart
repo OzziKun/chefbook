@@ -1,3 +1,4 @@
+import '../models/backup_payload.dart';
 import '../models/category.dart';
 import '../models/chef_note.dart';
 import '../models/ingredient.dart';
@@ -10,6 +11,10 @@ import 'seed_data_en.dart';
 
 /// Стартовые данные ChefBook (категории, теги, 9 техкарт включая фирменный Zucchini Brownies и 3 ЗАГОТОВКИ, заметки и календарь)
 abstract final class ChefSeedData {
+  /// Фиксированная дата для стартовых демо-данных, чтобы более новые удаления (tombstones)
+  /// из облачного бэкапа гарантированно побеждали при первой синхронизации.
+  static final DateTime seedEpoch = DateTime.utc(2024, 1, 1);
+
   static const Set<String> seedRecipeIds = {
     'recipe_zucchini_brownies',
     'prep_miso_glaze',
@@ -27,6 +32,18 @@ abstract final class ChefSeedData {
     'note_shrinkage',
     'note_menu_ideas',
   };
+
+  static bool isUntouchedSeedPayload(ChefBookBackupPayload payload) {
+    final hasDeletions = payload.deletedIds.values.any((m) => m.isNotEmpty);
+    if (hasDeletions || payload.recipes.isEmpty) return false;
+    final allRecipesAreUntouchedSeeds = payload.recipes.every(
+      (r) => seedRecipeIds.contains(r.id) && r.updatedAt.year <= 2024,
+    );
+    final allNotesAreUntouchedSeeds = payload.notes.every(
+      (n) => seedNoteIds.contains(n.id) && n.updatedAt.year <= 2024,
+    );
+    return allRecipesAreUntouchedSeeds && allNotesAreUntouchedSeeds;
+  }
 
   static const List<Category> categories = [
     Category(
@@ -102,7 +119,7 @@ abstract final class ChefSeedData {
     if (localeCode.toLowerCase() == 'en') {
       return ChefSeedDataEn.buildSeedRecipes();
     }
-    final now = DateTime.now().toUtc();
+    final now = seedEpoch;
     return [
       // 0. Фирменный десерт: Zucchini Brownies (без глютена) с реальным фото автора
       Recipe(
@@ -662,7 +679,7 @@ abstract final class ChefSeedData {
     if (localeCode.toLowerCase() == 'en') {
       return ChefSeedDataEn.buildSeedNotes();
     }
-    final now = DateTime.now().toUtc();
+    final now = seedEpoch;
     return [
       ChefNote(
         id: 'note_steaks_temp',

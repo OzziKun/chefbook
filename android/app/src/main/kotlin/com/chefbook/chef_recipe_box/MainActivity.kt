@@ -10,12 +10,14 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -35,6 +37,11 @@ class MainActivity : FlutterActivity() {
     private var mediaRecorder: MediaRecorder? = null
     private var recordingFile: File? = null
     private var recordingStartedAtMs: Long = 0L
+
+    private var tts: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+    private var pendingTtsText: String? = null
+    private var pendingTtsLocale: String = "ru-RU"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +105,16 @@ class MainActivity : FlutterActivity() {
                         cancelAudioRecording()
                         result.success(null)
                     }
+                    "speak" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        val localeId = call.argument<String>("localeId") ?: "ru-RU"
+                        speakText(text, localeId)
+                        result.success(null)
+                    }
+                    "stopSpeaking" -> {
+                        tts?.stop()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -127,7 +144,41 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         stopSpeechRecognition(cancel = true)
         cancelAudioRecording()
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        ttsReady = false
         super.onDestroy()
+    }
+
+    private fun speakText(rawText: String, localeId: String) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val existing = tts
+        if (existing == null) {
+            pendingTtsText = text
+            pendingTtsLocale = localeId
+            tts = TextToSpeech(this) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    val pending = pendingTtsText
+                    pendingTtsText = null
+                    if (!pending.isNullOrEmpty()) {
+                        runOnUiThread { speakText(pending, pendingTtsLocale) }
+                    }
+                }
+            }
+            return
+        }
+        if (!ttsReady) {
+            pendingTtsText = text
+            pendingTtsLocale = localeId
+            return
+        }
+        try {
+            existing.language = Locale.forLanguageTag(localeId)
+        } catch (_: Exception) {}
+        existing.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chefbook_tts")
     }
 
     // ==================== VOICE: PERMISSIONS, STT & AUDIO ====================

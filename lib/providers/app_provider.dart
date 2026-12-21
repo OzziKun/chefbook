@@ -96,6 +96,9 @@ class AppProvider extends ChangeNotifier {
   Timer? _autoSyncDebounce;
   bool _pendingAutoSync = false;
   bool _didStartupSilentSync = false;
+  int _localMutationEpoch = 0;
+
+  int get localMutationEpoch => _localMutationEpoch;
 
   // Фильтры и сортировка каталога рецептов
   String? _selectedBookId; // null = Главный обзор (Книги + Избранное)
@@ -769,6 +772,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<RecipeBook> saveBook(RecipeBook book) async {
+    _localMutationEpoch++;
     final now = DateTime.now().toUtc();
     final updated = book.copyWith(updatedAt: now);
     final idx = _books.indexWhere((b) => b.id == updated.id);
@@ -805,6 +809,7 @@ class AppProvider extends ChangeNotifier {
     bool deleteContainedRecipes = false,
   }) async {
     if (bookId == RecipeBook.personalId) return;
+    _localMutationEpoch++;
     _books.removeWhere((b) => b.id == bookId);
     _recordDeletion('books', bookId);
     if (_selectedBookId == bookId) {
@@ -917,6 +922,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> saveRecipe(Recipe recipe) async {
+    _localMutationEpoch++;
     final now = DateTime.now().toUtc();
     var normalized = recipe.copyWith(updatedAt: now);
     if (normalized.isPrep && !normalized.categoryIds.contains('cat_prep')) {
@@ -942,6 +948,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> deleteRecipe(String recipeId) async {
+    _localMutationEpoch++;
     _recipes.removeWhere((r) => r.id == recipeId);
     _mealPlanEntries.removeWhere((m) => m.recipeId == recipeId);
     _recordDeletion('recipes', recipeId);
@@ -972,6 +979,7 @@ class AppProvider extends ChangeNotifier {
   Future<void> toggleFavorite(String recipeId) async {
     final idx = _recipes.indexWhere((r) => r.id == recipeId);
     if (idx < 0) return;
+    _localMutationEpoch++;
     final updated = _recipes[idx].copyWith(
       isFavorite: !_recipes[idx].isFavorite,
       updatedAt: DateTime.now().toUtc(),
@@ -1102,6 +1110,7 @@ class AppProvider extends ChangeNotifier {
   // ==================== КАТЕГОРИИ И МЕТКИ ====================
 
   Future<void> saveCategory(Category category) async {
+    _localMutationEpoch++;
     final idx = _categories.indexWhere((c) => c.id == category.id);
     if (idx >= 0) {
       _categories[idx] = category;
@@ -1115,6 +1124,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> deleteCategory(String categoryId) async {
+    _localMutationEpoch++;
     _categories.removeWhere((c) => c.id == categoryId && !c.isSystem);
     if (_selectedCategoryId == categoryId) {
       _selectedCategoryId = null;
@@ -1128,6 +1138,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> saveTag(RecipeTag tag) async {
+    _localMutationEpoch++;
     final idx = _tags.indexWhere((t) => t.id == tag.id);
     if (idx >= 0) {
       _tags[idx] = tag;
@@ -1141,6 +1152,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> deleteTag(String tagId) async {
+    _localMutationEpoch++;
     _tags.removeWhere((t) => t.id == tagId);
     if (_selectedTagIds.remove(tagId)) {
       _invalidateFilterCache();
@@ -1164,6 +1176,7 @@ class AppProvider extends ChangeNotifier {
   }) async {
     final cleanName = name.trim();
     if (cleanName.isEmpty) return;
+    _localMutationEpoch++;
 
     final normName = cleanName.toLowerCase().replaceAll('ё', 'е');
     final normUnit = unit.trim().toLowerCase();
@@ -1223,6 +1236,7 @@ class AppProvider extends ChangeNotifier {
   Future<void> toggleShoppingItem(String id) async {
     final idx = _shoppingItems.indexWhere((e) => e.id == id);
     if (idx < 0) return;
+    _localMutationEpoch++;
     _shoppingItems[idx] = _shoppingItems[idx].copyWith(
       isChecked: !_shoppingItems[idx].isChecked,
     );
@@ -1234,6 +1248,7 @@ class AppProvider extends ChangeNotifier {
   Future<void> updateShoppingItemAmount(String id, double amount, String unit) async {
     final idx = _shoppingItems.indexWhere((e) => e.id == id);
     if (idx < 0) return;
+    _localMutationEpoch++;
     _shoppingItems[idx] = _shoppingItems[idx].copyWith(amount: amount, unit: unit);
     await storage.saveShoppingItems(_shoppingItems);
     notifyListeners();
@@ -1241,6 +1256,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> removeShoppingItem(String id) async {
+    _localMutationEpoch++;
     _shoppingItems.removeWhere((e) => e.id == id);
     _recordDeletion('shopping', id);
     await storage.saveShoppingItems(_shoppingItems);
@@ -1251,6 +1267,7 @@ class AppProvider extends ChangeNotifier {
 
   Future<void> restoreShoppingItem(ShoppingItem item) async {
     if (_shoppingItems.any((e) => e.id == item.id)) return;
+    _localMutationEpoch++;
     _shoppingItems.insert(0, item);
     _deletedIds['shopping']?.remove(item.id);
     await storage.saveShoppingItems(_shoppingItems);
@@ -1260,6 +1277,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> clearCheckedShoppingItems() async {
+    _localMutationEpoch++;
     final removed = _shoppingItems.where((e) => e.isChecked).map((e) => e.id).toList();
     for (final id in removed) {
       _recordDeletion('shopping', id);
@@ -1284,6 +1302,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> addMealPlanEntry(MealPlanEntry entry) async {
+    _localMutationEpoch++;
     _mealPlanEntries.add(entry);
     _deletedIds['mealPlan']?.remove(entry.id);
     await storage.saveMealPlan(_mealPlanEntries);
@@ -1292,6 +1311,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> removeMealPlanEntry(String id) async {
+    _localMutationEpoch++;
     _mealPlanEntries.removeWhere((e) => e.id == id);
     _recordDeletion('mealPlan', id);
     await storage.saveMealPlan(_mealPlanEntries);
@@ -1323,6 +1343,7 @@ class AppProvider extends ChangeNotifier {
   // ==================== ЗАМЕТКИ ШЕФА ====================
 
   Future<void> saveNote(ChefNote note) async {
+    _localMutationEpoch++;
     final updated = note.copyWith(updatedAt: DateTime.now().toUtc());
     final idx = _notes.indexWhere((n) => n.id == updated.id);
     if (idx >= 0) {
@@ -1339,6 +1360,7 @@ class AppProvider extends ChangeNotifier {
   Future<void> toggleNotePin(String id) async {
     final idx = _notes.indexWhere((n) => n.id == id);
     if (idx < 0) return;
+    _localMutationEpoch++;
     _notes[idx] = _notes[idx].copyWith(
       isPinned: !_notes[idx].isPinned,
       updatedAt: DateTime.now().toUtc(),
@@ -1349,6 +1371,7 @@ class AppProvider extends ChangeNotifier {
   }
 
   Future<void> deleteNote(String id) async {
+    _localMutationEpoch++;
     _notes.removeWhere((n) => n.id == id);
     _recordDeletion('notes', id);
     await storage.saveNotes(_notes);
@@ -1760,6 +1783,21 @@ class AppProvider extends ChangeNotifier {
     return (recipe: result, usedAi: translatedFully);
   }
 
+  // ==================== ЛИМИТ БЕСПЛАТНЫХ ИИ-ПРОБНЫХ ДЕЙСТВИЙ ====================
+
+  /// Списать 1 бесплатное ИИ-действие (если нет собственного API-ключа и не активен Pro).
+  Future<bool> consumeFreeAiCreditIfNeeded() async {
+    if (_settings.hasProAiAccess) return true;
+    if (_settings.freeAiCreditsRemaining <= 0) return false;
+    await updateSettings(
+      _settings.copyWith(
+        freeAiCreditsRemaining: _settings.freeAiCreditsRemaining - 1,
+      ),
+      syncToCloud: false,
+    );
+    return true;
+  }
+
   // ==================== СИНХРОНИЗАЦИЯ И JSON БЭКАП ====================
 
   Map<String, dynamic> buildSafeSettingsMap() => {
@@ -1780,6 +1818,8 @@ class AppProvider extends ChangeNotifier {
         'cookModeKeepScreenOn': _settings.cookModeKeepScreenOn,
         'aiProvider': _settings.aiProvider.name,
         'aiModel': _settings.aiModel,
+        'freeAiCreditsRemaining': _settings.freeAiCreditsRemaining,
+        'isChefBookPro': _settings.isChefBookPro,
         if (_settings.searchProxyUrl != null)
           'searchProxyUrl': _settings.searchProxyUrl,
       };
@@ -1958,13 +1998,21 @@ class AppProvider extends ChangeNotifier {
     notifyListeners();
     try {
       await flushPendingSaves();
+      final epochAtStart = _localMutationEpoch;
       final result = await driveSyncService.syncWithDrive(
         localPayload: buildBackupPayload(),
         settings: _settings,
         allowInteractiveSignIn: allowInteractiveSignIn,
       );
       if (result.success && result.mergedPayload != null) {
-        await _applyPayload(result.mergedPayload!);
+        final mutatedDuringSync = _localMutationEpoch != epochAtStart;
+        final payloadToApply = mutatedDuringSync
+            ? GoogleDriveSyncService.mergePayloads(
+                local: buildBackupPayload(),
+                remote: result.mergedPayload!,
+              )
+            : result.mergedPayload!;
+        await _applyPayload(payloadToApply);
         await updateSettings(
           _settings.copyWith(
             connectedGoogleEmail:
@@ -1973,6 +2021,9 @@ class AppProvider extends ChangeNotifier {
             lastSyncStatus: result.message,
           ),
         );
+        if (mutatedDuringSync) {
+          _pendingAutoSync = true;
+        }
       } else {
         await updateSettings(
           _settings.copyWith(lastSyncStatus: result.message),
@@ -2092,6 +2143,12 @@ class AppProvider extends ChangeNotifier {
               (restoredProxy != null && restoredProxy.trim().isNotEmpty)
                   ? restoredProxy.trim()
                   : null,
+          freeAiCreditsRemaining: safe['freeAiCreditsRemaining'] is num
+              ? (safe['freeAiCreditsRemaining'] as num).toInt().clamp(0, 999)
+              : null,
+          isChefBookPro: safe['isChefBookPro'] is bool
+              ? safe['isChefBookPro'] as bool
+              : null,
         );
         _viewMode = _settings.recipeViewMode;
         await storage.saveSettings(_settings);

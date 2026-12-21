@@ -29,6 +29,7 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
   String? lastStartedLocale;
   bool speechStarted = false;
   bool audioStarted = false;
+  final List<String> spokenTexts = [];
 
   FakeVoicePlatformAdapter({
     this.capabilities = const VoiceCapabilities(
@@ -100,6 +101,14 @@ class FakeVoicePlatformAdapter implements VoicePlatformAdapter {
     audioStarted = false;
     _listeningCtrl.add(false);
   }
+
+  @override
+  Future<void> speak(String text, {required String localeId}) async {
+    spokenTexts.add(text);
+  }
+
+  @override
+  Future<void> stopSpeaking() async {}
 
   @override
   Future<void> dispose() async {

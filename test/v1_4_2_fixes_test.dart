@@ -417,6 +417,7 @@ void main() {
         storage: provider.storage,
       );
       await provider.initialize(systemLanguageCode: 'ru');
+      await provider.setCookingMode(AppSettings.cookingModePro);
       await timerProvider.initialize();
       addTearDown(() {
         timerProvider.dispose();

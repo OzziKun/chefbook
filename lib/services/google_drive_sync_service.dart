@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' hide Category;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
+import '../data/seed_data.dart';
 import '../models/app_settings.dart';
 import '../models/backup_payload.dart';
 import '../models/category.dart';
@@ -263,7 +264,30 @@ class GoogleDriveSyncService {
           authHeaders: authHeaders,
         );
         if (remotePayload != null) {
-          merged = mergePayloads(local: localPayload, remote: remotePayload);
+          final remoteHasData = remotePayload.recipes.isNotEmpty ||
+              remotePayload.notes.isNotEmpty ||
+              remotePayload.deletedIds.values.any((m) => m.isNotEmpty);
+          if (settings.lastSyncAt == null &&
+              remoteHasData &&
+              ChefSeedData.isUntouchedSeedPayload(localPayload)) {
+            merged = ChefBookBackupPayload(
+              schemaVersion: localPayload.schemaVersion,
+              exportedAt: now,
+              appVersion: localPayload.appVersion,
+              recipes: remotePayload.recipes,
+              books: remotePayload.books,
+              categories: remotePayload.categories,
+              tags: remotePayload.tags,
+              shoppingItems: remotePayload.shoppingItems,
+              mealPlanEntries: remotePayload.mealPlanEntries,
+              notes: remotePayload.notes,
+              deletedIds: remotePayload.deletedIds,
+              safeSettings:
+                  remotePayload.safeSettings ?? localPayload.safeSettings,
+            );
+          } else {
+            merged = mergePayloads(local: localPayload, remote: remotePayload);
+          }
         }
       }
 

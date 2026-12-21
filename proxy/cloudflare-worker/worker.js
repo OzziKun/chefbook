@@ -235,8 +235,254 @@ async function handleFetch(url) {
   });
 }
 
+async function handlePhotos(url, env) {
+  const q = (url.searchParams.get('q') || '').trim();
+  const limitRaw = parseInt(url.searchParams.get('limit') || '16', 10);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.max(1, Math.min(30, limitRaw))
+    : 16;
+
+  if (!q) {
+    return jsonResponse({ query: '', count: 0, results: [] });
+  }
+
+  const tasks = [
+    (async () => {
+      try {
+        const upstreamUrl = `https://1000.menu/cooking/search?ms=1&str=${encodeURIComponent(q)}`;
+        const resp = await fetch(upstreamUrl, { headers: BROWSER_HEADERS });
+        if (!resp.ok) return [];
+        const html = await resp.text();
+        return parse1000MenuHtml(html, 12)
+          .filter((r) => r.photoUrl && r.photoUrl.startsWith('http'))
+          .map((r) => ({
+            id: r.id,
+            imageUrl: r.photoUrl,
+            thumbnailUrl: r.photoUrl,
+            title: r.title,
+            sourceName: '1000.menu',
+          }));
+      } catch {
+        return [];
+      }
+    })(),
+  ];
+
+  if (env && env.PEXELS_API_KEY) {
+    tasks.push(
+      (async () => {
+        try {
+          const pexelsUrl = `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=8&orientation=landscape`;
+          const resp = await fetch(pexelsUrl, {
+            headers: { Authorization: env.PEXELS_API_KEY },
+          });
+          if (!resp.ok) return [];
+          const data = await resp.json();
+          return (data.photos || [])
+            .filter((p) => p && p.src && (p.src.large || p.src.medium))
+            .map((p) => ({
+              id: `pexels_${p.id}`,
+              imageUrl: p.src.large || p.src.medium,
+              thumbnailUrl: p.src.medium || p.src.large,
+              title: p.alt || q,
+              sourceName: 'Pexels',
+            }));
+        } catch {
+          return [];
+        }
+      })()
+    );
+  }
+
+  if (env && env.UNSPLASH_ACCESS_KEY) {
+    tasks.push(
+      (async () => {
+        try {
+          const unsplashUrl = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=8&orientation=landscape`;
+          const resp = await fetch(unsplashUrl, {
+            headers: {
+              Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`,
+              'Accept-Version': 'v1',
+            },
+          });
+          if (!resp.ok) return [];
+          const data = await resp.json();
+          return (data.results || [])
+            .filter((p) => p && p.urls && (p.urls.regular || p.urls.small))
+            .map((p) => ({
+              id: `unsplash_${p.id}`,
+              imageUrl: p.urls.regular || p.urls.small,
+              thumbnailUrl: p.urls.small || p.urls.regular,
+              title: p.alt_description || p.description || q,
+              sourceName: 'Unsplash',
+            }));
+        } catch {
+          return [];
+        }
+      })()
+    );
+  }
+
+  const batches = await Promise.all(tasks);
+  const seen = new Set();
+  const results = [];
+  for (const batch of batches) {
+    for (const item of batch) {
+      if (results.length >= limit) break;
+      const key = item.imageUrl.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(item);
+    }
+  }
+
+  return jsonResponse(
+    { query: q, count: results.length, results },
+    200,
+    { 'Cache-Control': 'public, max-age=600' }
+  );
+}
+
+function extractMetaContent(html, key) {
+  const re1 = new RegExp(
+    `<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([\\s\\S]*?)["']`,
+    'i'
+  );
+  const m1 = html.match(re1);
+  if (m1) return decodeHtmlEntities(m1[1]);
+  const re2 = new RegExp(
+    `<meta[^>]+content=["']([\\s\\S]*?)["'][^>]+(?:property|name)=["']${key}["']`,
+    'i'
+  );
+  const m2 = html.match(re2);
+  return m2 ? decodeHtmlEntities(m2[1]) : '';
+}
+
+async function handleSocial(url) {
+  const target = (url.searchParams.get('url') || '').trim();
+  if (!target) {
+    return jsonResponse({ error: 'Missing ?url= parameter' }, 400);
+  }
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch {
+    return jsonResponse({ error: 'Invalid target URL' }, 400);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return jsonResponse({ error: 'Only http/https URLs are allowed' }, 400);
+  }
+  if (isBlockedHost(parsed.hostname)) {
+    return jsonResponse({ error: 'Blocked target host' }, 403);
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const targetStr = parsed.toString();
+
+  let platform = 'social';
+  let title = '';
+  let caption = '';
+  let authorName = '';
+  let thumbnailUrl = '';
+
+  if (host.includes('tiktok.com')) {
+    platform = 'tiktok';
+    try {
+      const resp = await fetch(
+        `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetStr)}`,
+        { headers: BROWSER_HEADERS }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        title = (data.title || '').trim();
+        caption = title;
+        authorName = (data.author_name || '').trim();
+        thumbnailUrl = (data.thumbnail_url || '').trim();
+      }
+    } catch {}
+  } else if (host.includes('youtube.com') || host.includes('youtu.be')) {
+    platform = 'youtube';
+    try {
+      const resp = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(targetStr)}&format=json`,
+        { headers: BROWSER_HEADERS }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        title = (data.title || '').trim();
+        authorName = (data.author_name || '').trim();
+        thumbnailUrl = (data.thumbnail_url || '').trim();
+      }
+    } catch {}
+    try {
+      const pageResp = await fetch(targetStr, {
+        headers: BROWSER_HEADERS,
+        redirect: 'follow',
+      });
+      if (pageResp.ok) {
+        const html = await pageResp.text();
+        const sdMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
+        if (sdMatch) {
+          try {
+            caption = JSON.parse(`"${sdMatch[1]}"`).trim();
+          } catch {}
+        }
+        if (!caption) {
+          caption =
+            extractMetaContent(html, 'og:description') ||
+            extractMetaContent(html, 'description');
+        }
+        if (!thumbnailUrl) {
+          thumbnailUrl = extractMetaContent(html, 'og:image');
+        }
+        if (!title) {
+          title = extractMetaContent(html, 'og:title');
+        }
+      }
+    } catch {}
+  } else {
+    if (host.includes('instagram.com')) platform = 'instagram';
+    else if (host.includes('pinterest') || host.includes('pin.it')) {
+      platform = 'pinterest';
+    }
+    try {
+      const pageResp = await fetch(targetStr, {
+        headers: BROWSER_HEADERS,
+        redirect: 'follow',
+      });
+      if (pageResp.ok) {
+        const html = await pageResp.text();
+        title = extractMetaContent(html, 'og:title');
+        caption =
+          extractMetaContent(html, 'og:description') ||
+          extractMetaContent(html, 'description');
+        thumbnailUrl = extractMetaContent(html, 'og:image');
+        if (platform === 'instagram' && caption) {
+          caption = caption.replace(
+            /^[\d.,KMB]+\s+likes?,\s*[\d.,KMB]+\s+comments?\s*-\s*[^:]+:\s*["«]?/i,
+            ''
+          ).replace(/["»]\s*$/, '');
+        }
+      }
+    } catch {}
+  }
+
+  return jsonResponse(
+    {
+      platform,
+      url: targetStr,
+      title,
+      caption,
+      authorName,
+      thumbnailUrl,
+    },
+    200,
+    { 'Cache-Control': 'public, max-age=300' }
+  );
+}
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
@@ -250,12 +496,24 @@ export default {
         return jsonResponse({
           ok: true,
           service: 'chefbook-search-proxy',
-          version: '1.2.1',
-          endpoints: ['/health', '/search?q=голубцы', '/fetch?url=...'],
+          version: '2.0.0',
+          endpoints: [
+            '/health',
+            '/search?q=голубцы',
+            '/photos?q=pasta',
+            '/social?url=...',
+            '/fetch?url=...',
+          ],
         });
       }
       if (url.pathname === '/search') {
         return await handleSearch(url);
+      }
+      if (url.pathname === '/photos') {
+        return await handlePhotos(url, env);
+      }
+      if (url.pathname === '/social') {
+        return await handleSocial(url);
       }
       if (url.pathname === '/fetch') {
         return await handleFetch(url);
