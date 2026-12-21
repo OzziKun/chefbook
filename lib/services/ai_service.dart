@@ -28,7 +28,7 @@ class AiService {
     bool translateToRussian = true,
     String? targetLocale,
   }) async {
-    if (!settings.hasAiKey) return null;
+    if (!settings.hasEffectiveAiAccess) return null;
 
     final effectiveLocale = targetLocale != null
         ? AppSettings.normalizeLocaleCode(targetLocale)
@@ -187,7 +187,7 @@ $truncated
     required AppSettings settings,
     required String targetLocale,
   }) async {
-    if (!settings.hasAiKey) return null;
+    if (!settings.hasEffectiveAiAccess) return null;
 
     final compactJson = jsonEncode({
       'title': recipe.title,
@@ -296,7 +296,7 @@ $truncated
     required List<String> ingredientNames,
     required AppSettings settings,
   }) async {
-    if (!settings.hasAiKey || ingredientNames.isEmpty) return {};
+    if (!settings.hasEffectiveAiAccess || ingredientNames.isEmpty) return {};
 
     final prompt = '''
 Верни СТРОГО валидный JSON-объект с оценкой КБЖУ на 100 г сырого продукта для каждого ингредиента из списка:
@@ -337,13 +337,11 @@ ${jsonEncode(ingredientNames)}
     String? localeCode,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         recipe: null,
         transcript: null,
-        error: isEn
-            ? 'API key is required for AI Pro voice mode'
-            : 'Укажите AI API-ключ для голосового Pro-режима',
+        error: _noAiAccessMessage(settings),
       );
     }
     if (base64Audio.trim().isEmpty) {
@@ -355,7 +353,7 @@ ${jsonEncode(ingredientNames)}
     }
 
     try {
-      if (settings.aiProvider == AiProvider.gemini) {
+      if (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings)) {
         final effectiveLocale =
             (localeCode ?? settings.localeCode).trim().toLowerCase();
         final preferEn = effectiveLocale == 'en';
@@ -463,12 +461,10 @@ ${jsonEncode(ingredientNames)}
     String? localeCode,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         text: null,
-        error: isEn
-            ? 'API key is required for AI transcription'
-            : 'Укажите AI API-ключ для расшифровки речи',
+        error: _noAiAccessMessage(settings),
       );
     }
     if (base64Audio.trim().isEmpty) {
@@ -479,7 +475,7 @@ ${jsonEncode(ingredientNames)}
     }
 
     try {
-      if (settings.aiProvider == AiProvider.gemini) {
+      if (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings)) {
         final res = await _callGeminiWithAudio(
           prompt:
               'Расшифруй аудиозапись дословно на языке оригинала с аккуратной кулинарной пунктуацией и верни СТРОГО JSON {"text": "..."}',
@@ -516,19 +512,22 @@ ${jsonEncode(ingredientNames)}
   Future<({bool ok, String message, Recipe? sampleRecipe})>
       testVoiceProConnection(AppSettings settings) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         ok: false,
-        message: isEn
-            ? 'Enter an API key first to test AI Pro voice mode.'
-            : 'Сначала введите API-ключ для проверки AI Pro.',
+        message: _noAiAccessMessage(settings),
         sampleRecipe: null,
       );
     }
 
-    final effectiveModel = settings.aiModel.trim().isEmpty
-        ? settings.aiProvider.defaultModel
-        : settings.aiModel.trim();
+    final effectiveModel = _usesProxyGemini(settings)
+        ? _effectiveGeminiModel(settings)
+        : (settings.aiModel.trim().isEmpty
+            ? settings.aiProvider.defaultModel
+            : settings.aiModel.trim());
+    final providerLabel = _usesProxyGemini(settings)
+        ? 'ChefBook AI'
+        : settings.aiProvider.label;
     final sampleText = isEn
         ? 'Tomato soup. Ingredients: two hundred grams ripe tomatoes, half a liter vegetable broth, half a teaspoon salt. Steps: simmer for half an hour.'
         : 'Борщ домашний. Ингредиенты: двести грамм говядины, полкило картофеля, пол чайной ложки соли. Приготовление: варить полчаса.';
@@ -581,8 +580,8 @@ $sampleText
       return (
         ok: true,
         message: isEn
-            ? 'AI Pro ready (${settings.aiProvider.label}, $effectiveModel): "${recipe.title}" · ${recipe.ingredients.length} ing., ${recipe.steps.length} step(s)'
-            : 'AI Pro готов (${settings.aiProvider.label}, $effectiveModel): «${recipe.title}» · ${recipe.ingredients.length} ингр., ${recipe.steps.length} шаг.',
+            ? 'AI Pro ready ($providerLabel, $effectiveModel): "${recipe.title}" · ${recipe.ingredients.length} ing., ${recipe.steps.length} step(s)'
+            : 'AI Pro готов ($providerLabel, $effectiveModel): «${recipe.title}» · ${recipe.ingredients.length} ингр., ${recipe.steps.length} шаг.',
         sampleRecipe: recipe,
       );
     } catch (e) {
@@ -602,12 +601,10 @@ $sampleText
     String? targetLocale,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         recipe: null,
-        error: isEn
-            ? 'Add an AI API key in Settings to scan recipes from photos.'
-            : 'Добавьте AI API-ключ в Настройках для распознавания рецептов по фото.',
+        error: _noAiAccessMessage(settings),
       );
     }
     final validImages =
@@ -654,7 +651,7 @@ $sampleText
 ''';
 
     try {
-      final res = settings.aiProvider == AiProvider.gemini
+      final res = (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings))
           ? await _callGeminiWithImages(
               prompt: prompt,
               images: validImages,
@@ -706,12 +703,10 @@ $sampleText
     required AppSettings settings,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         answer: null,
-        error: isEn
-            ? 'Add an AI API key in Settings for live Chef Q&A.'
-            : 'Добавьте AI API-ключ в Настройках для ответов ИИ-шефа.',
+        error: _noAiAccessMessage(settings),
       );
     }
 
@@ -777,14 +772,12 @@ $scaledIngredients
     required AppSettings settings,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return (
         generatedImageBytes: null,
         suggestedGrade: null,
         studioNote: null,
-        error: isEn
-            ? 'Add an AI API key in Settings for AI studio enhancement.'
-            : 'Добавьте AI API-ключ в Настройках для ИИ-обработки фото.',
+        error: _noAiAccessMessage(settings),
       );
     }
     if (base64Image.trim().isEmpty) {
@@ -796,7 +789,7 @@ $scaledIngredients
       );
     }
 
-    if (settings.aiProvider == AiProvider.gemini) {
+    if (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings)) {
       final imgEdit = await _callGeminiImageEdit(
         base64Image: base64Image,
         mimeType: mimeType,
@@ -831,7 +824,7 @@ $scaledIngredients
 ''';
 
     final imgs = [(base64Data: base64Image, mimeType: mimeType)];
-    final res = settings.aiProvider == AiProvider.gemini
+    final res = (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings))
         ? await _callGeminiWithImages(
             prompt: gradePrompt,
             images: imgs,
@@ -861,18 +854,84 @@ $scaledIngredients
     );
   }
 
+  bool _usesProxyGemini(AppSettings settings) =>
+      !settings.hasAiKey && settings.canUseBuiltInAiProxy;
+
+  String _normalizeProxyBase(String raw) {
+    var trimmed = raw.trim();
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'https://$trimmed';
+    }
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+
+  String _effectiveGeminiModel(AppSettings settings) {
+    if (_usesProxyGemini(settings)) return AiProvider.gemini.defaultModel;
+    final raw = settings.aiModel.trim();
+    return raw.isEmpty ? AiProvider.gemini.defaultModel : raw;
+  }
+
+  String _noAiAccessMessage(AppSettings settings) {
+    final isEn = settings.isEnglish;
+    if (settings.isUsingTrialAiCredits && settings.freeAiCreditsRemaining <= 0) {
+      return isEn
+          ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset the test counter in Settings or add your own API key.'
+          : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой API-ключ.';
+    }
+    return isEn
+        ? 'Add an AI API key in Settings to use this feature.'
+        : 'Добавьте AI API-ключ в Настройках для работы этой функции.';
+  }
+
+  Future<http.Response> _postGeminiGenerateContent({
+    required String model,
+    required Map<String, dynamic> payload,
+    required AppSettings settings,
+    Duration timeout = const Duration(seconds: 25),
+  }) {
+    if (_usesProxyGemini(settings)) {
+      final base = _normalizeProxyBase(settings.searchProxyUrl!);
+      final uri = Uri.parse('$base/ai/gemini');
+      return _client
+          .post(
+            uri,
+            headers: const {
+              'Content-Type': 'application/json',
+              'X-ChefBook-Client': AppSettings.builtInAiClientTag,
+              'X-ChefBook-App-Version': AppSettings.builtInAiAppVersion,
+            },
+            body: jsonEncode({
+              'model': model,
+              'payload': payload,
+            }),
+          )
+          .timeout(timeout);
+    }
+    final apiKey = settings.aiApiKey.trim();
+    final uri = Uri.parse(
+      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
+    );
+    return _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: jsonEncode(payload),
+        )
+        .timeout(timeout);
+  }
+
   Future<({Map<String, dynamic>? json, String? error})> _callGeminiWithImages({
     required String prompt,
     required List<({String base64Data, String mimeType})> images,
     required AppSettings settings,
   }) async {
-    final model = settings.aiModel.trim().isEmpty
-        ? AiProvider.gemini.defaultModel
-        : settings.aiModel.trim();
-    final apiKey = settings.aiApiKey.trim();
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
-    );
+    final model = _effectiveGeminiModel(settings);
     final parts = <Map<String, dynamic>>[
       for (final img in images)
         {
@@ -885,24 +944,20 @@ $scaledIngredients
         },
       {'text': prompt},
     ];
-    final response = await _client
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: jsonEncode({
-            'contents': [
-              {'parts': parts},
-            ],
-            'generationConfig': {
-              'responseMimeType': 'application/json',
-              'temperature': 0.2,
-            },
-          }),
-        )
-        .timeout(const Duration(seconds: 45));
+    final response = await _postGeminiGenerateContent(
+      model: model,
+      payload: {
+        'contents': [
+          {'parts': parts},
+        ],
+        'generationConfig': {
+          'responseMimeType': 'application/json',
+          'temperature': 0.2,
+        },
+      },
+      settings: settings,
+      timeout: const Duration(seconds: 45),
+    );
     return _parseGeminiResponse(response);
   }
 
@@ -913,41 +968,33 @@ $scaledIngredients
     required bool isEn,
   }) async {
     try {
-      final apiKey = settings.aiApiKey.trim();
       final cleanMime = mimeType.split(';').first.trim();
-      final uri = Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
-      );
-      final response = await _client
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': apiKey,
-            },
-            body: jsonEncode({
-              'contents': [
+      final response = await _postGeminiGenerateContent(
+        model: 'gemini-2.5-flash-image',
+        payload: {
+          'contents': [
+            {
+              'parts': [
                 {
-                  'parts': [
-                    {
-                      'inlineData': {
-                        'mimeType': cleanMime.isEmpty ? 'image/jpeg' : cleanMime,
-                        'data': base64Image,
-                      },
-                    },
-                    {
-                      'text':
-                          'Enhance lighting, warmth, sharpness and appetizing colors of this exact homemade dish photo like soft natural restaurant photography. Keep the EXACT same food, ingredients, plate and composition — do not replace or invent dishes.',
-                    },
-                  ],
+                  'inlineData': {
+                    'mimeType': cleanMime.isEmpty ? 'image/jpeg' : cleanMime,
+                    'data': base64Image,
+                  },
+                },
+                {
+                  'text':
+                      'Enhance lighting, warmth, sharpness and appetizing colors of this exact homemade dish photo like soft natural restaurant photography. Keep the EXACT same food, ingredients, plate and composition — do not replace or invent dishes.',
                 },
               ],
-              'generationConfig': {
-                'responseModalities': ['TEXT', 'IMAGE'],
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 45));
+            },
+          ],
+          'generationConfig': {
+            'responseModalities': ['TEXT', 'IMAGE'],
+          },
+        },
+        settings: settings,
+        timeout: const Duration(seconds: 45),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return (imageBytes: null, note: null);
       }
@@ -1041,10 +1088,10 @@ $scaledIngredients
     return (json: parsed, error: null);
   }
 
-  /// Быстрая проверка валидности API-ключа в Настройках
+  /// Быстрая проверка валидности API-ключа (или встроенного ChefBook AI) в Настройках
   Future<String> testConnection(AppSettings settings) async {
-    if (!settings.hasAiKey) {
-      return 'Укажите API-ключ для проверки';
+    if (!settings.hasEffectiveAiAccess) {
+      return _noAiAccessMessage(settings);
     }
     try {
       final result = await _requestJsonObjectDetailed(
@@ -1052,6 +1099,9 @@ $scaledIngredients
         settings: settings,
       );
       if (result.json != null) {
+        if (_usesProxyGemini(settings)) {
+          return 'Подключение успешно (ChefBook AI · ${_effectiveGeminiModel(settings)})';
+        }
         final effectiveModel = settings.aiModel.trim().isEmpty
             ? settings.aiProvider.defaultModel
             : settings.aiModel.trim();
@@ -1080,7 +1130,7 @@ $scaledIngredients
     required AppSettings settings,
   }) async {
     try {
-      if (settings.aiProvider == AiProvider.gemini) {
+      if (settings.aiProvider == AiProvider.gemini || _usesProxyGemini(settings)) {
         return await _callGemini(prompt, settings);
       } else {
         return await _callOpenAi(prompt, settings);
@@ -1094,35 +1144,25 @@ $scaledIngredients
     String prompt,
     AppSettings settings,
   ) async {
-    final model = settings.aiModel.trim().isEmpty
-        ? AiProvider.gemini.defaultModel
-        : settings.aiModel.trim();
-    final apiKey = settings.aiApiKey.trim();
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
-    );
-    final response = await _client
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: jsonEncode({
-            'contents': [
-              {
-                'parts': [
-                  {'text': prompt},
-                ],
-              },
+    final model = _effectiveGeminiModel(settings);
+    final response = await _postGeminiGenerateContent(
+      model: model,
+      payload: {
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
             ],
-            'generationConfig': {
-              'responseMimeType': 'application/json',
-              'temperature': 0.2,
-            },
-          }),
-        )
-        .timeout(const Duration(seconds: 25));
+          },
+        ],
+        'generationConfig': {
+          'responseMimeType': 'application/json',
+          'temperature': 0.2,
+        },
+      },
+      settings: settings,
+      timeout: const Duration(seconds: 25),
+    );
 
     return _parseGeminiResponse(response);
   }
@@ -1133,42 +1173,32 @@ $scaledIngredients
     required String mimeType,
     required AppSettings settings,
   }) async {
-    final model = settings.aiModel.trim().isEmpty
-        ? AiProvider.gemini.defaultModel
-        : settings.aiModel.trim();
-    final apiKey = settings.aiApiKey.trim();
+    final model = _effectiveGeminiModel(settings);
     final cleanMime = mimeType.split(';').first.trim();
-    final uri = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent',
-    );
-    final response = await _client
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: jsonEncode({
-            'contents': [
+    final response = await _postGeminiGenerateContent(
+      model: model,
+      payload: {
+        'contents': [
+          {
+            'parts': [
               {
-                'parts': [
-                  {
-                    'inlineData': {
-                      'mimeType': cleanMime.isEmpty ? 'audio/mp4' : cleanMime,
-                      'data': base64Audio,
-                    },
-                  },
-                  {'text': prompt},
-                ],
+                'inlineData': {
+                  'mimeType': cleanMime.isEmpty ? 'audio/mp4' : cleanMime,
+                  'data': base64Audio,
+                },
               },
+              {'text': prompt},
             ],
-            'generationConfig': {
-              'responseMimeType': 'application/json',
-              'temperature': 0.2,
-            },
-          }),
-        )
-        .timeout(const Duration(seconds: 45));
+          },
+        ],
+        'generationConfig': {
+          'responseMimeType': 'application/json',
+          'temperature': 0.2,
+        },
+      },
+      settings: settings,
+      timeout: const Duration(seconds: 45),
+    );
 
     return _parseGeminiResponse(response);
   }

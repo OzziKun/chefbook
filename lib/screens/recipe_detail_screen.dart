@@ -2069,7 +2069,7 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                 style: Theme.of(ctx).textTheme.titleLarge,
               ),
               const SizedBox(height: 8),
-              if (provider.settings.hasAiKey) ...[
+              if (provider.settings.hasEffectiveAiAccess) ...[
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -2090,7 +2090,13 @@ class _RecipeDetailScreenState extends State<RecipeDetailScreen> {
                       );
                     },
                     icon: const Icon(Icons.auto_awesome_rounded),
-                    label: Text(s.calcViaAi(provider.settings.aiProvider.label)),
+                    label: Text(
+                      provider.settings.isUsingTrialAiCredits
+                          ? (s.isEn
+                              ? 'Calculate via ChefBook AI (${provider.settings.freeAiCreditsRemaining}/${AppSettings.defaultFreeAiCredits})'
+                              : 'Рассчитать через ИИ ChefBook (${provider.settings.freeAiCreditsRemaining}/${AppSettings.defaultFreeAiCredits})')
+                          : s.calcViaAi(provider.settings.aiProvider.label),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),

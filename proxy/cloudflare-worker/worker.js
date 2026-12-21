@@ -2,15 +2,18 @@
  * ChefBook Recipe Search & CORS Proxy (Cloudflare Worker)
  *
  * Endpoints:
- *   GET /health              -> { ok: true, service: "chefbook-search-proxy", version: "1.2.1" }
- *   GET /search?q=...&limit= -> Live Russian recipe search (1000.menu) as clean JSON
- *   GET /fetch?url=...       -> Safe CORS HTML fetch proxy for ChefBook RecipeImporterService
+ *   GET  /health             -> { ok: true, service: "chefbook-search-proxy", version: "2.0.1" }
+ *   GET  /search?q=...&limit= -> Live Russian recipe search (1000.menu) as clean JSON
+ *   GET  /photos?q=...&limit= -> Hybrid dish photo search
+ *   GET  /social?url=...     -> TikTok / YouTube Shorts / Instagram Reels metadata extraction
+ *   GET  /fetch?url=...      -> Safe CORS HTML fetch proxy for ChefBook RecipeImporterService
+ *   POST /ai/gemini          -> Built-in trial AI proxy (forwards using env.GEMINI_API_KEY)
  */
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, X-ChefBook-Client, X-ChefBook-App-Version',
 };
 
 const BROWSER_HEADERS = {
@@ -19,6 +22,22 @@ const BROWSER_HEADERS = {
   Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
 };
+
+const DESKTOP_BROWSER_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+};
+
+const MAX_AI_BODY_BYTES = 8 * 1024 * 1024;
+const ALLOWED_GEMINI_MODELS = new Set([
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash-image',
+  'gemini-3.1-flash-lite-image',
+]);
 
 function jsonResponse(payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
@@ -358,6 +377,145 @@ function extractMetaContent(html, key) {
   return m2 ? decodeHtmlEntities(m2[1]) : '';
 }
 
+function isSocialPlaceholderText(text) {
+  const s = (text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!s) return true;
+  if (
+    s === 'youtube' ||
+    s === 'tiktok' ||
+    s === 'tiktok - make your day' ||
+    s === 'instagram' ||
+    s === 'login • instagram' ||
+    s === 'login • instagram.' ||
+    s === 'войти • instagram'
+  ) {
+    return true;
+  }
+  return (
+    s.includes('смотрите любимые видео') ||
+    s.includes('слушайте любимые песни') ||
+    s.includes('enjoy the videos and music you love') ||
+    s.includes('share them all with friends') ||
+    s.includes('upload original content')
+  );
+}
+
+function stripTrailingHashtagLines(text) {
+  const lines = (text || '').split(/\r?\n/);
+  while (lines.length > 0) {
+    const trimmed = lines[lines.length - 1].trim();
+    if (!trimmed) {
+      lines.pop();
+      continue;
+    }
+    if (/^(?:#[\p{L}\p{N}_]+\s*)+$/u.test(trimmed)) {
+      lines.pop();
+      continue;
+    }
+    break;
+  }
+  return lines.join('\n').trim();
+}
+
+function extractTikTokFromHtml(html) {
+  let title = '';
+  let caption = '';
+  let authorName = '';
+  let thumbnailUrl = '';
+
+  const applyItem = (item, shareMeta) => {
+    if (!item || typeof item !== 'object') return;
+    if (Array.isArray(item.contents) && item.contents.length > 0) {
+      caption = item.contents
+        .map((c) => (c && typeof c.desc === 'string' ? c.desc : ''))
+        .join('\n')
+        .trim();
+    }
+    if (!caption && typeof item.desc === 'string') {
+      caption = item.desc.trim();
+    }
+    if (!caption && shareMeta && typeof shareMeta.desc === 'string') {
+      caption = shareMeta.desc.trim();
+    }
+    const imagePostTitle =
+      item.imagePost && typeof item.imagePost.title === 'string'
+        ? item.imagePost.title.trim()
+        : '';
+    if (imagePostTitle && !caption.startsWith(imagePostTitle)) {
+      title = imagePostTitle;
+    }
+    if (item.author && typeof item.author === 'object') {
+      authorName = (item.author.nickname || item.author.uniqueId || '').trim();
+    }
+    thumbnailUrl = (
+      (item.video && (item.video.cover || item.video.originCover)) ||
+      (item.imagePost &&
+        item.imagePost.cover &&
+        item.imagePost.cover.imageURL &&
+        Array.isArray(item.imagePost.cover.imageURL.urlList) &&
+        item.imagePost.cover.imageURL.urlList[0]) ||
+      ''
+    ).trim();
+
+    if (!caption && shareMeta && typeof shareMeta.title === 'string') {
+      const shareTitle = shareMeta.title.trim();
+      if (!isSocialPlaceholderText(shareTitle)) {
+        title = title || shareTitle;
+      }
+    }
+    caption = stripTrailingHashtagLines(caption);
+    if (isSocialPlaceholderText(caption)) caption = '';
+    if (isSocialPlaceholderText(title)) title = '';
+  };
+
+  const rehydMatch = html.match(
+    /<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (rehydMatch) {
+    try {
+      const data = JSON.parse(rehydMatch[1]);
+      const vd = data?.__DEFAULT_SCOPE__?.['webapp.video-detail'];
+      applyItem(vd?.itemInfo?.itemStruct, vd?.shareMeta);
+    } catch {}
+  }
+
+  if (!caption && !title) {
+    const sigiMatch = html.match(
+      /<script[^>]+id=["']SIGI_STATE["'][^>]*>([\s\S]*?)<\/script>/i
+    );
+    if (sigiMatch) {
+      try {
+        const data = JSON.parse(sigiMatch[1]);
+        const itemMod = data?.ItemModule;
+        if (itemMod && typeof itemMod === 'object') {
+          const firstKey = Object.keys(itemMod)[0];
+          if (firstKey) applyItem(itemMod[firstKey], null);
+        }
+      } catch {}
+    }
+  }
+
+  return { title, caption, authorName, thumbnailUrl };
+}
+
+function extractInstagramEmbedCaption(html) {
+  const m = html.match(
+    /<div[^>]+class=["'][^"']*\bCaption\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
+  );
+  if (!m) return '';
+  let raw = m[1]
+    .replace(/<a[^>]+class=["'][^"']*CaptionUsername[^"']*["'][^>]*>[\s\S]*?<\/a>/i, '')
+    .replace(/<div[^>]+class=["'][^"']*CaptionComments[^"']*["'][^>]*>[\s\S]*?<\/div>/i, '')
+    .replace(/<br\s*\/?>/gi, '\n');
+  raw = raw.replace(/<[^>]*>/g, '');
+  const decoded = raw
+    .split('\n')
+    .map((line) => decodeHtmlEntities(line))
+    .join('\n')
+    .trim();
+  return stripTrailingHashtagLines(decoded);
+}
+
 async function handleSocial(url) {
   const target = (url.searchParams.get('url') || '').trim();
   if (!target) {
@@ -387,19 +545,57 @@ async function handleSocial(url) {
 
   if (host.includes('tiktok.com')) {
     platform = 'tiktok';
+    // 1. Primary: parse __UNIVERSAL_DATA_FOR_REHYDRATION__ / SIGI_STATE from HTML
+    let fetchedHtml = '';
     try {
-      const resp = await fetch(
-        `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetStr)}`,
-        { headers: BROWSER_HEADERS }
-      );
-      if (resp.ok) {
-        const data = await resp.json();
-        title = (data.title || '').trim();
-        caption = title;
-        authorName = (data.author_name || '').trim();
-        thumbnailUrl = (data.thumbnail_url || '').trim();
+      const pageResp = await fetch(targetStr, {
+        headers: DESKTOP_BROWSER_HEADERS,
+        redirect: 'follow',
+      });
+      if (pageResp.ok) {
+        fetchedHtml = await pageResp.text();
+        const extracted = extractTikTokFromHtml(fetchedHtml);
+        title = extracted.title;
+        caption = extracted.caption;
+        authorName = extracted.authorName;
+        thumbnailUrl = extracted.thumbnailUrl;
       }
     } catch {}
+
+    // 2. Fallback: TikTok oEmbed API
+    if (!caption && !title) {
+      try {
+        const resp = await fetch(
+          `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetStr)}`,
+          { headers: DESKTOP_BROWSER_HEADERS }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          const oTitle = (data.title || '').trim();
+          if (!isSocialPlaceholderText(oTitle)) {
+            title = oTitle;
+            caption = stripTrailingHashtagLines(oTitle);
+          }
+          authorName = authorName || (data.author_name || '').trim();
+          thumbnailUrl = thumbnailUrl || (data.thumbnail_url || '').trim();
+        }
+      } catch {}
+    }
+
+    // 3. Fallback: OG meta tags from fetched HTML
+    if (!caption && !title && fetchedHtml) {
+      const ogTitle = extractMetaContent(fetchedHtml, 'og:title');
+      const ogDesc =
+        extractMetaContent(fetchedHtml, 'og:description') ||
+        extractMetaContent(fetchedHtml, 'description');
+      if (!isSocialPlaceholderText(ogTitle)) title = ogTitle;
+      if (!isSocialPlaceholderText(ogDesc)) {
+        caption = stripTrailingHashtagLines(ogDesc);
+      }
+      if (!thumbnailUrl) {
+        thumbnailUrl = extractMetaContent(fetchedHtml, 'og:image');
+      }
+    }
   } else if (host.includes('youtube.com') || host.includes('youtu.be')) {
     platform = 'youtube';
     try {
@@ -409,14 +605,15 @@ async function handleSocial(url) {
       );
       if (resp.ok) {
         const data = await resp.json();
-        title = (data.title || '').trim();
+        const oTitle = (data.title || '').trim();
+        if (!isSocialPlaceholderText(oTitle)) title = oTitle;
         authorName = (data.author_name || '').trim();
         thumbnailUrl = (data.thumbnail_url || '').trim();
       }
     } catch {}
     try {
       const pageResp = await fetch(targetStr, {
-        headers: BROWSER_HEADERS,
+        headers: DESKTOP_BROWSER_HEADERS,
         redirect: 'follow',
       });
       if (pageResp.ok) {
@@ -424,47 +621,89 @@ async function handleSocial(url) {
         const sdMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
         if (sdMatch) {
           try {
-            caption = JSON.parse(`"${sdMatch[1]}"`).trim();
+            const parsedSd = JSON.parse(`"${sdMatch[1]}"`).trim();
+            if (!isSocialPlaceholderText(parsedSd)) {
+              caption = stripTrailingHashtagLines(parsedSd);
+            }
           } catch {}
         }
         if (!caption) {
-          caption =
+          const fallbackDesc =
             extractMetaContent(html, 'og:description') ||
             extractMetaContent(html, 'description');
+          if (!isSocialPlaceholderText(fallbackDesc)) {
+            caption = stripTrailingHashtagLines(fallbackDesc);
+          }
         }
         if (!thumbnailUrl) {
           thumbnailUrl = extractMetaContent(html, 'og:image');
         }
         if (!title) {
-          title = extractMetaContent(html, 'og:title');
+          const ogTitle = extractMetaContent(html, 'og:title');
+          if (!isSocialPlaceholderText(ogTitle)) title = ogTitle;
         }
       }
     } catch {}
   } else {
-    if (host.includes('instagram.com')) platform = 'instagram';
-    else if (host.includes('pinterest') || host.includes('pin.it')) {
+    if (host.includes('instagram.com') || host.includes('instagr.am')) {
+      platform = 'instagram';
+    } else if (host.includes('pinterest') || host.includes('pin.it')) {
       platform = 'pinterest';
     }
     try {
       const pageResp = await fetch(targetStr, {
-        headers: BROWSER_HEADERS,
+        headers: DESKTOP_BROWSER_HEADERS,
         redirect: 'follow',
       });
       if (pageResp.ok) {
         const html = await pageResp.text();
-        title = extractMetaContent(html, 'og:title');
-        caption =
+        const ogTitle = extractMetaContent(html, 'og:title');
+        const ogDesc =
           extractMetaContent(html, 'og:description') ||
           extractMetaContent(html, 'description');
+        if (!isSocialPlaceholderText(ogTitle)) title = ogTitle;
+        if (!isSocialPlaceholderText(ogDesc)) caption = ogDesc;
         thumbnailUrl = extractMetaContent(html, 'og:image');
         if (platform === 'instagram' && caption) {
-          caption = caption.replace(
-            /^[\d.,KMB]+\s+likes?,\s*[\d.,KMB]+\s+comments?\s*-\s*[^:]+:\s*["«]?/i,
-            ''
-          ).replace(/["»]\s*$/, '');
+          caption = caption
+            .replace(
+              /^[\d.,KMB]+\s+likes?,\s*[\d.,KMB]+\s+comments?\s*-\s*[^:]+:\s*["«]?/i,
+              ''
+            )
+            .replace(/["»]\s*$/, '')
+            .trim();
+          caption = stripTrailingHashtagLines(caption);
+          if (isSocialPlaceholderText(caption)) caption = '';
         }
       }
     } catch {}
+
+    // Instagram /embed/captioned/ fallback when OG meta is empty or login-walled
+    if (platform === 'instagram' && !caption) {
+      const codeMatch = parsed.pathname.match(/\/(?:reel|p|tv)\/([^/?#]+)/i);
+      if (codeMatch) {
+        try {
+          const embedUrl = `https://www.instagram.com/p/${encodeURIComponent(codeMatch[1])}/embed/captioned/`;
+          const embedResp = await fetch(embedUrl, {
+            headers: DESKTOP_BROWSER_HEADERS,
+            redirect: 'follow',
+          });
+          if (embedResp.ok) {
+            const embedHtml = await embedResp.text();
+            const embedCaption = extractInstagramEmbedCaption(embedHtml);
+            if (embedCaption && !isSocialPlaceholderText(embedCaption)) {
+              caption = embedCaption;
+            }
+            if (!thumbnailUrl) {
+              const imgMatch = embedHtml.match(
+                /<img[^>]+class=["'][^"']*EmbeddedMediaImage[^"']*["'][^>]+src=["']([^"']+)["']/i
+              );
+              if (imgMatch) thumbnailUrl = decodeHtmlEntities(imgMatch[1]);
+            }
+          }
+        } catch {}
+      }
+    }
   }
 
   return jsonResponse(
@@ -481,28 +720,122 @@ async function handleSocial(url) {
   );
 }
 
+async function handleAiGemini(request, env) {
+  const apiKey = env && typeof env.GEMINI_API_KEY === 'string'
+    ? env.GEMINI_API_KEY.trim()
+    : '';
+  if (!apiKey) {
+    return jsonResponse(
+      { error: 'Built-in AI is not configured on proxy yet' },
+      503
+    );
+  }
+
+  const requiredClientKey =
+    env && typeof env.CHEFBOOK_CLIENT_KEY === 'string'
+      ? env.CHEFBOOK_CLIENT_KEY.trim()
+      : '';
+  if (requiredClientKey) {
+    const provided = (request.headers.get('X-ChefBook-Client') || '').trim();
+    if (provided !== requiredClientKey) {
+      return jsonResponse(
+        { error: 'Client outdated. Please update ChefBook.' },
+        403
+      );
+    }
+  }
+
+  const contentLength = parseInt(request.headers.get('Content-Length') || '0', 10);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AI_BODY_BYTES) {
+    return jsonResponse({ error: 'Request payload too large (max 8 MB)' }, 413);
+  }
+
+  const rawText = await request.text();
+  if (new TextEncoder().encode(rawText).byteLength > MAX_AI_BODY_BYTES) {
+    return jsonResponse({ error: 'Request payload too large (max 8 MB)' }, 413);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const model =
+    typeof body?.model === 'string' && body.model.trim()
+      ? body.model.trim()
+      : 'gemini-3.5-flash-lite';
+  if (!ALLOWED_GEMINI_MODELS.has(model)) {
+    return jsonResponse({ error: `Model not allowed: ${model}` }, 400);
+  }
+
+  const payload = body?.payload;
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.contents)) {
+    return jsonResponse({ error: 'Invalid payload: contents array required' }, 400);
+  }
+
+  if (!model.includes('image')) {
+    const genCfg =
+      payload.generationConfig && typeof payload.generationConfig === 'object'
+        ? { ...payload.generationConfig }
+        : {};
+    const requestedMax = Number(genCfg.maxOutputTokens);
+    genCfg.maxOutputTokens =
+      Number.isFinite(requestedMax) && requestedMax > 0
+        ? Math.min(Math.floor(requestedMax), 4096)
+        : 4096;
+    payload.generationConfig = genCfg;
+  }
+
+  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const upstreamResp = await fetch(upstreamUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+  const respText = await upstreamResp.text();
+  return new Response(respText, {
+    status: upstreamResp.status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...CORS_HEADERS,
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
-    if (request.method !== 'GET') {
-      return jsonResponse({ error: 'Method not allowed' }, 405);
-    }
 
     const url = new URL(request.url);
     try {
+      if (request.method === 'POST' && url.pathname === '/ai/gemini') {
+        return await handleAiGemini(request, env);
+      }
+      if (request.method !== 'GET') {
+        return jsonResponse({ error: 'Method not allowed' }, 405);
+      }
+
       if (url.pathname === '/' || url.pathname === '/health') {
         return jsonResponse({
           ok: true,
           service: 'chefbook-search-proxy',
-          version: '2.0.0',
+          version: '2.0.1',
+          aiProxyConfigured: Boolean(env && env.GEMINI_API_KEY),
           endpoints: [
             '/health',
             '/search?q=голубцы',
             '/photos?q=pasta',
             '/social?url=...',
             '/fetch?url=...',
+            '/ai/gemini (POST)',
           ],
         });
       }

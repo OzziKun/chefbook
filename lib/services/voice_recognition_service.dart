@@ -85,7 +85,7 @@ class VoiceRecognitionService {
     );
 
     if (mode.isAiPro) {
-      if (!settings.hasAiKey) {
+      if (!settings.hasEffectiveAiAccess) {
         final local = importerService.parsePlainTextToRecipe(normalized);
         return VoiceParseResult(
           recipe: local,
@@ -93,9 +93,14 @@ class VoiceRecognitionService {
           normalizedTranscript: normalized,
           effectiveMode: VoiceRecognitionMode.deviceFree,
           usedFallbackNoKey: true,
-          warning: isEn
-              ? 'AI Pro needs an API key — used free local parser instead.'
-              : 'Для AI Pro нужен API-ключ — использован бесплатный локальный разбор.',
+          warning: settings.isUsingTrialAiCredits &&
+                  settings.freeAiCreditsRemaining <= 0
+              ? (isEn
+                  ? 'Free AI trial credits used up — used free local parser instead.'
+                  : 'Бесплатные AI-запросы закончились — применён локальный разбор.')
+              : (isEn
+                  ? 'AI Pro needs an API key — used free local parser instead.'
+                  : 'Для AI Pro нужен API-ключ — использован бесплатный локальный разбор.'),
         );
       }
 
@@ -141,15 +146,20 @@ class VoiceRecognitionService {
     required AppSettings settings,
   }) async {
     final isEn = settings.isEnglish;
-    if (!settings.hasAiKey) {
+    if (!settings.hasEffectiveAiAccess) {
       return VoiceParseResult(
         rawTranscript: '',
         normalizedTranscript: '',
         effectiveMode: VoiceRecognitionMode.deviceFree,
         usedFallbackNoKey: true,
-        error: isEn
-            ? 'Add an AI API key in Settings to transcribe audio in AI Pro mode.'
-            : 'Добавьте AI API-ключ в Настройках для распознавания аудио в AI Pro.',
+        error: settings.isUsingTrialAiCredits &&
+                settings.freeAiCreditsRemaining <= 0
+            ? (isEn
+                ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset counter in Settings or add your own API key.'
+                : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой ключ.')
+            : (isEn
+                ? 'Add an AI API key in Settings to transcribe audio in AI Pro mode.'
+                : 'Добавьте AI API-ключ в Настройках для распознавания аудио в AI Pro.'),
       );
     }
 

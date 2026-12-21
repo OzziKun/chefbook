@@ -20,6 +20,9 @@ class _StubVoicePlatformAdapter implements VoicePlatformAdapter {
   Stream<bool> get listeningStateStream => _listeningCtrl.stream;
 
   @override
+  Stream<bool> get speakingStateStream => const Stream.empty();
+
+  @override
   Future<VoiceCapabilities> getCapabilities() async => const VoiceCapabilities(
         speechAvailable: false,
         audioRecordingAvailable: false,

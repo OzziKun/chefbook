@@ -118,6 +118,9 @@ class AppSettings {
 
   static const String defaultSearchProxyUrl =
       'https://chefbook-search-proxy.ozzi181.workers.dev';
+  static const int defaultFreeAiCredits = 5;
+  static const String builtInAiClientTag = 'chefbook-v2-beta';
+  static const String builtInAiAppVersion = '2.0.1';
 
   final AppThemeMode themeMode;
   final String localeCode; // 'ru' | 'en'
@@ -181,7 +184,7 @@ class AppSettings {
     this.storagePreference = storageLocal,
     this.developerModeEnabled = false,
     this.searchProxyUrl = defaultSearchProxyUrl,
-    this.freeAiCreditsRemaining = 5,
+    this.freeAiCreditsRemaining = defaultFreeAiCredits,
     this.isChefBookPro = false,
   }) : recipeViewMode = recipeViewMode ??
             (defaultGridView ? RecipeViewMode.grid : RecipeViewMode.list);
@@ -191,6 +194,10 @@ class AppSettings {
   bool get hasAiAccessOrTrial => hasProAiAccess || freeAiCreditsRemaining > 0;
   bool get hasSearchProxy =>
       searchProxyUrl != null && searchProxyUrl!.trim().isNotEmpty;
+  bool get canUseBuiltInAiProxy =>
+      !hasAiKey && hasSearchProxy && (isChefBookPro || freeAiCreditsRemaining > 0);
+  bool get hasEffectiveAiAccess => hasAiKey || canUseBuiltInAiProxy;
+  bool get isUsingTrialAiCredits => !hasAiKey && !isChefBookPro;
   bool get isEnglish => localeCode == 'en';
   bool get isProMode => cookingMode != cookingModeHome;
   bool get isHomeMode => cookingMode == cookingModeHome;

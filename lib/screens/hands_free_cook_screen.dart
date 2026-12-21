@@ -49,6 +49,7 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
 
   StreamSubscription<VoiceTranscriptEvent>? _transcriptSub;
   StreamSubscription<bool>? _listeningSub;
+  StreamSubscription<bool>? _speakingSub;
   StreamSubscription<String>? _errorSub;
   Timer? _restartMicTimer;
 
@@ -82,15 +83,48 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
     _transcriptSub = _adapter.transcriptStream.listen(_onTranscript);
     _listeningSub = _adapter.listeningStateStream.listen((listening) {
       if (!mounted) return;
+      if (listening) {
+        _restartMicTimer?.cancel();
+      }
       setState(() => _isListening = listening);
       if (!listening && _micEnabled && !_isSpeakingPause && !_isFinished) {
         _scheduleMicRestart();
       }
     });
-    _errorSub = _adapter.errorStream.listen((_) {
+    _speakingSub = _adapter.speakingStateStream.listen((speaking) {
       if (!mounted) return;
+      if (!speaking && _isSpeakingPause) {
+        _restartMicTimer?.cancel();
+        _isSpeakingPause = false;
+        if (_micEnabled && !_isFinished) {
+          _scheduleMicRestart(delayMs: 250);
+        }
+      }
+    });
+    _errorSub = _adapter.errorStream.listen((err) {
+      if (!mounted) return;
+      final lower = err.toLowerCase();
+      final isIdleNoise = lower.contains('no speech') ||
+          lower.contains('no match') ||
+          lower.contains('timeout') ||
+          lower.contains('busy');
+      final isFatal = lower.contains('unavailable') ||
+          lower.contains('permission') ||
+          lower.contains('not allowed');
+      if (isFatal) {
+        _restartMicTimer?.cancel();
+        setState(() {
+          _micEnabled = false;
+          _isListening = false;
+          _lastCommandFeedback = '⚠ $err';
+        });
+        return;
+      }
+      if (!isIdleNoise) {
+        setState(() => _lastCommandFeedback = '⚠ $err');
+      }
       if (_micEnabled && !_isSpeakingPause && !_isFinished) {
-        _scheduleMicRestart(delayMs: 1200);
+        _scheduleMicRestart(delayMs: isIdleNoise ? 900 : 1500);
       }
     });
   }
@@ -106,6 +140,7 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
     _restartMicTimer?.cancel();
     _transcriptSub?.cancel();
     _listeningSub?.cancel();
+    _speakingSub?.cancel();
     _errorSub?.cancel();
     unawaited(_adapter.stopSpeaking());
     unawaited(_adapter.cancelSpeech());
@@ -119,7 +154,13 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
   void _scheduleMicRestart({int delayMs = 600}) {
     _restartMicTimer?.cancel();
     _restartMicTimer = Timer(Duration(milliseconds: delayMs), () {
-      if (!mounted || !_micEnabled || _isSpeakingPause || _isFinished) return;
+      if (!mounted ||
+          !_micEnabled ||
+          _isSpeakingPause ||
+          _isFinished ||
+          _isListening) {
+        return;
+      }
       final s = AppStrings.read(context);
       unawaited(_adapter.startSpeech(localeId: _ttsLocale(s)));
     });
@@ -169,10 +210,10 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
       await _adapter.stopSpeech();
     }
     await _adapter.speak(text, localeId: _ttsLocale(s));
-    final approxMs = (text.length * 65).clamp(1200, 9000);
+    final approxMs = (text.length * 75).clamp(1500, 12000);
     _restartMicTimer = Timer(Duration(milliseconds: approxMs), () {
       _isSpeakingPause = false;
-      if (mounted && _micEnabled && !_isFinished) {
+      if (mounted && _micEnabled && !_isFinished && !_isListening) {
         unawaited(_adapter.startSpeech(localeId: _ttsLocale(s)));
       }
     });
@@ -233,6 +274,13 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
           _isFinished = true;
           _lastCommandFeedback = s.isEn ? '🎉 Dish ready!' : '🎉 Блюдо готово!';
         });
+      case HandsFreeCommandType.wakeAck:
+        setState(
+          () => _lastCommandFeedback = s.isEn
+              ? '👂 Listening! Say a command or question'
+              : '👂 Слушаю! Скажите команду или вопрос',
+        );
+        unawaited(_speakText(s.isEn ? 'Listening' : 'Слушаю', s));
       case HandsFreeCommandType.askChef:
         await _askChef(cmd.question ?? cmd.rawText, s);
       case HandsFreeCommandType.unknown:
@@ -311,6 +359,10 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
       settings: provider.settings,
     );
     if (!mounted) return;
+    if (res.usedAi) {
+      await provider.consumeFreeAiCreditIfNeeded();
+      if (!mounted) return;
+    }
     setState(() {
       _isAskingChef = false;
       _chefAnswer = res.answer;

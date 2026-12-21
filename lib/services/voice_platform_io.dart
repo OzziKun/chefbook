@@ -13,6 +13,7 @@ class _IoVoicePlatformAdapter implements VoicePlatformAdapter {
   final _transcriptCtrl = StreamController<VoiceTranscriptEvent>.broadcast();
   final _errorCtrl = StreamController<String>.broadcast();
   final _listeningCtrl = StreamController<bool>.broadcast();
+  final _speakingCtrl = StreamController<bool>.broadcast();
   bool _disposed = false;
   bool _handlerRegistered = false;
   double? _lastRms;
@@ -55,6 +56,9 @@ class _IoVoicePlatformAdapter implements VoicePlatformAdapter {
       case 'onListeningState':
         _listeningCtrl.add(call.arguments == true);
         return null;
+      case 'onTtsState':
+        _speakingCtrl.add(call.arguments == true);
+        return null;
       case 'onRmsChanged':
         if (call.arguments is num) {
           _lastRms = (call.arguments as num).toDouble();
@@ -73,6 +77,9 @@ class _IoVoicePlatformAdapter implements VoicePlatformAdapter {
 
   @override
   Stream<bool> get listeningStateStream => _listeningCtrl.stream;
+
+  @override
+  Stream<bool> get speakingStateStream => _speakingCtrl.stream;
 
   @override
   Future<VoiceCapabilities> getCapabilities() async {
@@ -251,5 +258,6 @@ class _IoVoicePlatformAdapter implements VoicePlatformAdapter {
     await _transcriptCtrl.close();
     await _errorCtrl.close();
     await _listeningCtrl.close();
+    await _speakingCtrl.close();
   }
 }

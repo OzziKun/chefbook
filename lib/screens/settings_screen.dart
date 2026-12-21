@@ -468,6 +468,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.auto_awesome_rounded,
+                            color: settings.hasEffectiveAiAccess
+                                ? cs.primary
+                                : cs.error,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  s.isEn
+                                      ? 'Built-in AI trial credits'
+                                      : 'Бесплатный ИИ ChefBook',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyLarge
+                                      ?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  settings.hasAiKey
+                                      ? (s.isEn
+                                          ? 'Personal API key active — credits are not spent'
+                                          : 'Активен ваш API-ключ — счётчик не тратится')
+                                      : (s.isEn
+                                          ? '${settings.freeAiCreditsRemaining} of ${AppSettings.defaultFreeAiCredits} remaining'
+                                          : 'Осталось ${settings.freeAiCreditsRemaining} из ${AppSettings.defaultFreeAiCredits} AI-запросов'),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            key: const Key('reset_ai_credits_btn'),
+                            onPressed: () async {
+                              await provider.resetFreeAiCredits();
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    s.isEn
+                                        ? 'Trial AI counter reset to ${AppSettings.defaultFreeAiCredits}.'
+                                        : 'Счётчик сброшен: ${AppSettings.defaultFreeAiCredits} из ${AppSettings.defaultFreeAiCredits}.',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: Text(
+                              s.isEn ? 'Reset' : 'Сбросить',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
                     // BYOK: спрятан внутри раскрывающейся плитки
                     ExpansionTile(
                       leading: const Icon(Icons.key_outlined),

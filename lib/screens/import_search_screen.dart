@@ -9,11 +9,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/curated_search_catalog.dart';
 import '../l10n/app_strings.dart';
+import '../models/app_settings.dart';
 import '../models/recipe.dart';
 import '../providers/app_provider.dart';
 import '../services/recipe_importer_service.dart';
 import '../theme/chef_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/ai_credits_badge.dart';
 import '../widgets/recipe_cover.dart';
 import '../widgets/voice_dictation_sheet.dart';
 import 'recipe_detail_screen.dart';
@@ -227,9 +229,13 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
           subtitle: Text(
             provider.settings.hasAiKey
                 ? '${provider.settings.aiProvider.label} (${provider.settings.aiModel})'
-                : (s.isEn
-                    ? 'No AI key set — free parser preserves original language'
-                    : 'AI-ключ не задан — бесплатный парсер сохранит язык оригинала'),
+                : (provider.settings.hasEffectiveAiAccess
+                    ? (s.isEn
+                        ? 'Built-in AI: ${provider.settings.freeAiCreditsRemaining}/${AppSettings.defaultFreeAiCredits} free left'
+                        : 'Встроенный ИИ: осталось ${provider.settings.freeAiCreditsRemaining} из ${AppSettings.defaultFreeAiCredits}')
+                    : (s.isEn
+                        ? 'No AI credits left — free parser preserves original language'
+                        : 'AI-запросы закончились — бесплатный парсер сохранит язык оригинала')),
           ),
           value: _autoTranslate,
           onChanged: (v) => setState(() => _autoTranslate = v),
@@ -344,6 +350,10 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
       );
 
       if (!mounted) return;
+      if (result.usedAiFallback) {
+        await provider.consumeFreeAiCreditIfNeeded();
+        if (!mounted) return;
+      }
       setState(() {
         _isImportingUrl = false;
         _urlResult = result;
@@ -470,6 +480,10 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
         targetLocale: provider.settings.localeCode,
       );
       if (!mounted) return;
+      if (res.usedAiFallback) {
+        await provider.consumeFreeAiCreditIfNeeded();
+        if (!mounted) return;
+      }
       setState(() {
         _isParsingText = false;
         _textResult = res;
@@ -1005,7 +1019,7 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
   Widget _buildPhotoScanTab(BuildContext context, AppStrings s) {
     final provider = context.watch<AppProvider>();
     final cs = Theme.of(context).colorScheme;
-    final hasKey = provider.settings.hasAiKey;
+    final hasAiAccess = provider.settings.hasEffectiveAiAccess;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -1084,38 +1098,26 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
           contentPadding: EdgeInsets.zero,
           title: Text(s.translateToRuSwitch),
           subtitle: Text(
-            hasKey
+            provider.settings.hasAiKey
                 ? '${provider.settings.aiProvider.label} (${provider.settings.aiModel})'
-                : (s.isEn
-                    ? 'AI API key required (configure in Settings)'
-                    : 'Нужен AI API-ключ (настраивается в Настройках)'),
+                : (hasAiAccess
+                    ? (s.isEn
+                        ? 'Built-in ChefBook AI (Gemini Flash-Lite)'
+                        : 'Встроенный ИИ ChefBook (Gemini Flash-Lite)')
+                    : (s.isEn
+                        ? 'Free AI credits used up (configure in Settings)'
+                        : 'Бесплатные AI-запросы закончились (см. Настройки)')),
           ),
           value: _scanTranslate,
           onChanged: (v) => setState(() => _scanTranslate = v),
         ),
-        if (!hasKey) ...[
+        if (provider.settings.isUsingTrialAiCredits) ...[
           const SizedBox(height: 6),
-          Card(
-            color: cs.secondaryContainer.withValues(alpha: 0.45),
-            child: ListTile(
-              leading: Icon(Icons.auto_awesome_rounded, color: cs.primary),
-              title: Text(
-                s.isEn
-                    ? 'Connect Gemini / OpenAI key'
-                    : 'Подключите ключ Gemini / OpenAI',
-              ),
-              subtitle: Text(
-                s.isEn
-                    ? 'Photo recipe scanning uses multimodal Vision AI.'
-                    : 'Распознавание фото работает через Vision AI. В v2.0 можно протестировать своим ключом.',
-              ),
-              trailing: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const SettingsScreen(),
-                  ),
-                ),
-                child: Text(s.settings),
+          AiCreditsBadge(
+            settings: provider.settings,
+            onOpenSettings: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const SettingsScreen(),
               ),
             ),
           ),
@@ -1197,11 +1199,16 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
   }
 
   Future<void> _runPhotoScan(AppProvider provider, AppStrings s) async {
-    if (!provider.settings.hasAiKey) {
+    if (!provider.settings.hasEffectiveAiAccess) {
       setState(() {
-        _scanError = s.isEn
-            ? 'Add an AI API key in Settings to scan recipes from photos.'
-            : 'Добавьте AI API-ключ в Настройках для распознавания рецептов по фото.';
+        _scanError = provider.settings.isUsingTrialAiCredits &&
+                provider.settings.freeAiCreditsRemaining <= 0
+            ? (s.isEn
+                ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset counter in Settings or add your own API key.'
+                : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой ключ.')
+            : (s.isEn
+                ? 'Add an AI API key in Settings to scan recipes from photos.'
+                : 'Добавьте AI API-ключ в Настройках для распознавания рецептов по фото.');
       });
       return;
     }
@@ -1222,6 +1229,10 @@ class _ImportSearchScreenState extends State<ImportSearchScreen>
       targetLocale: provider.settings.localeCode,
     );
     if (!mounted) return;
+    if (res.recipe != null) {
+      await provider.consumeFreeAiCreditIfNeeded();
+      if (!mounted) return;
+    }
     setState(() => _isScanningPhoto = false);
     if (res.recipe == null) {
       setState(() => _scanError = res.error);
