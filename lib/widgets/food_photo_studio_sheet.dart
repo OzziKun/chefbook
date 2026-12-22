@@ -14,8 +14,9 @@ import '../utils/studio_food_filter_engine.dart';
 import 'ai_credits_badge.dart';
 import 'viral_recipe_share_sheet.dart';
 
-/// Студия обработки фото готового блюда («До / После»):
-/// живой слайдер сравнения, 4 кулинарных пресета и кнопка «✨ Улучшить с ИИ».
+/// ИИ-фото студия для готового блюда («До / После»):
+/// 3 реальные сцены (Ресторан / Белый фон ТТК / Instagram), 4 формата
+/// (1:1, 4:5, 9:16, 16:9) и бесплатный движок FLUX.2 Klein 4B через Worker.
 class FoodPhotoStudioSheet extends StatefulWidget {
   final Recipe? recipe;
   final Uint8List? initialBytes;
@@ -59,11 +60,14 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
   Uint8List? _sourceBytes;
   Uint8List? _aiEnhancedBytes;
   String _mimeType = 'image/jpeg';
-  StudioFoodGradeConfig _activeGrade = StudioFoodFilterEngine.presets.first;
+  StudioPhotoStyle _selectedStyle = StudioPhotoStyle.restaurant;
+  StudioAspectRatio _selectedAspectRatio = StudioAspectRatio.portrait4x5;
+  bool _userPickedAspectRatio = false;
   double _splitFraction = 0.5;
   bool _isEnhancing = false;
   bool _isSaving = false;
   String? _studioNote;
+  bool _studioIsError = false;
 
   @override
   void initState() {
@@ -76,6 +80,28 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
         _sourceBytes = base64Decode(widget.recipe!.photoBase64!);
       } catch (_) {}
     }
+  }
+
+  void _selectStyle(StudioPhotoStyle style) {
+    setState(() {
+      _selectedStyle = style;
+      if (!_userPickedAspectRatio) {
+        _selectedAspectRatio = style == StudioPhotoStyle.whiteTtk
+            ? StudioAspectRatio.square1x1
+            : StudioAspectRatio.portrait4x5;
+      }
+      _studioNote = null;
+      _studioIsError = false;
+    });
+  }
+
+  void _selectAspectRatio(StudioAspectRatio ratio) {
+    setState(() {
+      _selectedAspectRatio = ratio;
+      _userPickedAspectRatio = true;
+      _studioNote = null;
+      _studioIsError = false;
+    });
   }
 
   Future<void> _pickPhoto(ImageSource source, AppStrings s) async {
@@ -98,6 +124,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
             ? 'image/png'
             : (lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
         _studioNote = null;
+        _studioIsError = false;
       });
     } catch (e) {
       if (!mounted) return;
@@ -115,6 +142,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
     if (_sourceBytes == null || _isEnhancing) return;
     if (!provider.settings.hasEffectiveAiAccess) {
       setState(() {
+        _studioIsError = true;
         _studioNote = s.isEn
             ? 'Free AI trial credits used up (0/${AppSettings.defaultFreeAiCredits}). Reset counter in Settings or add your own API key.'
             : 'Бесплатные AI-запросы закончились (0/${AppSettings.defaultFreeAiCredits}). Сбросьте счётчик в Настройках или добавьте свой ключ.';
@@ -124,15 +152,17 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
     setState(() {
       _isEnhancing = true;
       _studioNote = null;
+      _studioIsError = false;
     });
     final res = await provider.aiService.enhanceDishPhotoStudio(
       base64Image: base64Encode(_sourceBytes!),
       mimeType: _mimeType,
       settings: provider.settings,
+      style: _selectedStyle,
+      aspectRatio: _selectedAspectRatio,
     );
     if (!mounted) return;
-    final succeeded =
-        res.generatedImageBytes != null || res.suggestedGrade != null;
+    final succeeded = res.generatedImageBytes != null;
     if (succeeded) {
       await provider.consumeFreeAiCreditIfNeeded();
       if (!mounted) return;
@@ -141,22 +171,21 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
       _isEnhancing = false;
       if (res.generatedImageBytes != null) {
         _aiEnhancedBytes = res.generatedImageBytes;
-      } else if (res.suggestedGrade != null) {
-        _aiEnhancedBytes = null;
-        _activeGrade = res.suggestedGrade!;
+        _studioIsError = false;
+        _studioNote = res.studioNote;
+      } else {
+        _studioIsError = true;
+        _studioNote = res.error ??
+            (s.isEn
+                ? 'Could not generate studio photo.'
+                : 'Не удалось создать студийное фото.');
       }
-      _studioNote = res.studioNote ?? res.error;
     });
   }
 
   Future<Uint8List?> _renderFinalBytes() async {
     if (_sourceBytes == null) return null;
-    if (_aiEnhancedBytes != null) return _aiEnhancedBytes;
-    if (_activeGrade.id == 'original') return _sourceBytes;
-    return StudioFoodFilterEngine.renderEnhancedPng(
-      _sourceBytes!,
-      _activeGrade,
-    );
+    return _aiEnhancedBytes ?? _sourceBytes;
   }
 
   Future<void> _saveAsCover(AppProvider provider, AppStrings s) async {
@@ -181,8 +210,8 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
           SnackBar(
             content: Text(
               s.isEn
-                  ? 'Enhanced photo saved as recipe cover!'
-                  : 'Улучшенное фото сохранено как обложка!',
+                  ? 'Studio photo saved as recipe cover!'
+                  : 'Фото сохранено как обложка рецепта!',
             ),
           ),
         );
@@ -217,7 +246,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
     final cs = Theme.of(context).colorScheme;
 
     return SizedBox(
-      height: MediaQuery.sizeOf(context).height * 0.88,
+      height: MediaQuery.sizeOf(context).height * 0.90,
       child: Column(
         children: [
           Padding(
@@ -228,7 +257,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    s.isEn ? 'AI Photo Studio (Before / After)' : 'ИИ-фото студия (До / После)',
+                    s.isEn ? 'AI Photo Studio' : 'ИИ-фото студия',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
@@ -247,7 +276,8 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                 children: [
                   if (_sourceBytes == null)
                     Container(
-                      height: 260,
+                      height: 250,
+                      padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: cs.surfaceContainerHigh,
                         borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
@@ -264,12 +294,14 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                           const SizedBox(height: 12),
                           Text(
                             s.isEn
-                                ? 'Snap your finished dish or choose a photo'
-                                : 'Снимите готовое блюдо или выберите фото',
+                                ? 'Snap your dish or choose a photo'
+                                : 'Снимите блюдо или выберите фото',
+                            textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.titleSmall,
                           ),
                           const SizedBox(height: 14),
                           Wrap(
+                            alignment: WrapAlignment.center,
                             spacing: 10,
                             runSpacing: 8,
                             children: [
@@ -292,110 +324,139 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                       ),
                     )
                   else ...[
-                    _BeforeAfterPreview(
+                    _StudioPreview(
                       sourceBytes: _sourceBytes!,
                       aiEnhancedBytes: _aiEnhancedBytes,
-                      grade: _activeGrade,
+                      aspectRatio: _selectedAspectRatio,
                       splitFraction: _splitFraction,
                       beforeLabel: s.isEn ? 'Before' : 'До',
                       afterLabel: s.isEn ? 'After' : 'После',
                       onSplitChanged: (v) => setState(() => _splitFraction = v),
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            if (!kIsWeb)
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _pickPhoto(ImageSource.camera, s),
-                                icon: const Icon(Icons.camera_alt_outlined,
-                                    size: 16),
-                                label: Text(s.camera),
-                              ),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  _pickPhoto(ImageSource.gallery, s),
-                              icon: const Icon(Icons.photo_library_outlined,
-                                  size: 16),
-                              label: Text(s.isEn ? 'Replace' : 'Другое'),
-                            ),
-                          ],
-                        ),
-                        FilledButton.tonalIcon(
-                          key: const Key('ai_enhance_photo_btn'),
-                          onPressed: _isEnhancing
-                              ? null
-                              : () => _enhanceWithAi(provider, s),
-                          icon: _isEnhancing
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.auto_awesome_rounded, size: 18),
-                          label: Text(
-                            _isEnhancing
-                                ? (s.isEn ? 'Enhancing...' : 'Улучшаем...')
-                                : (s.isEn ? 'Enhance with AI' : 'Улучшить с ИИ'),
+                        if (!kIsWeb)
+                          TextButton.icon(
+                            onPressed: () => _pickPhoto(ImageSource.camera, s),
+                            icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                            label: Text(s.camera),
                           ),
+                        TextButton.icon(
+                          onPressed: () => _pickPhoto(ImageSource.gallery, s),
+                          icon: const Icon(Icons.photo_library_outlined, size: 16),
+                          label: Text(s.isEn ? 'Replace photo' : 'Другое фото'),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 10),
+                    Text(
+                      s.isEn ? 'Scene style' : 'Стиль сцены',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final style in StudioPhotoStyle.values)
+                          ChoiceChip(
+                            key: Key('studio_style_${style.apiValue}'),
+                            label: Text(
+                              '${style.iconLabel} ${style.label(isEn: s.isEn)}',
+                            ),
+                            selected: _selectedStyle == style,
+                            onSelected: (_) => _selectStyle(style),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _selectedStyle.subtitle(isEn: s.isEn),
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      s.isEn ? 'Format' : 'Формат',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final ratio in StudioAspectRatio.values)
+                          ChoiceChip(
+                            key: Key('studio_ratio_${ratio.apiValue.replaceAll(':', 'x')}'),
+                            label: Text(ratio.label(isEn: s.isEn)),
+                            selected: _selectedAspectRatio == ratio,
+                            onSelected: (_) => _selectAspectRatio(ratio),
+                          ),
+                      ],
+                    ),
                     if (provider.settings.isUsingTrialAiCredits) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 10),
                       Align(
-                        alignment: Alignment.centerRight,
+                        alignment: Alignment.centerLeft,
                         child: AiCreditsBadge(
                           settings: provider.settings,
                           compact: true,
                         ),
                       ),
                     ],
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      key: const Key('ai_enhance_photo_btn'),
+                      onPressed: _isEnhancing
+                          ? null
+                          : () => _enhanceWithAi(provider, s),
+                      icon: _isEnhancing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.auto_awesome_rounded, size: 20),
+                      label: Text(
+                        _isEnhancing
+                            ? (s.isEn
+                                ? 'Creating photo (~10s)...'
+                                : 'Создаём фото (~10 сек)...')
+                            : (s.isEn
+                                ? 'Create studio photo'
+                                : 'Создать студийное фото'),
+                      ),
+                    ),
                     if (_studioNote != null && _studioNote!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: cs.secondaryContainer.withValues(alpha: 0.5),
+                          color: _studioIsError
+                              ? cs.errorContainer
+                              : cs.secondaryContainer.withValues(alpha: 0.6),
                           borderRadius:
                               BorderRadius.circular(ChefTokens.radiusSm),
                         ),
                         child: Text(
                           _studioNote!,
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                color: _studioIsError
+                                    ? cs.onErrorContainer
+                                    : cs.onSecondaryContainer,
+                              ),
                         ),
                       ),
                     ],
-                    const SizedBox(height: 12),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final preset in [
-                            StudioFoodFilterEngine.original,
-                            ...StudioFoodFilterEngine.presets,
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(preset.label(isEn: s.isEn)),
-                                selected: _aiEnhancedBytes == null &&
-                                    _activeGrade.id == preset.id,
-                                onSelected: (_) => setState(() {
-                                  _aiEnhancedBytes = null;
-                                  _activeGrade = preset;
-                                }),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
                   ],
                 ],
               ),
@@ -409,7 +470,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    FilledButton.icon(
+                    FilledButton.tonalIcon(
                       key: const Key('save_enhanced_cover_btn'),
                       onPressed: _isSaving
                           ? null
@@ -423,7 +484,7 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
                     ),
                     if (widget.recipe != null) ...[
                       const SizedBox(height: 8),
-                      FilledButton.tonalIcon(
+                      OutlinedButton.icon(
                         key: const Key('studio_open_viral_share_btn'),
                         onPressed:
                             _isSaving ? null : () => _openViralShare(s),
@@ -445,19 +506,19 @@ class _FoodPhotoStudioSheetState extends State<FoodPhotoStudioSheet> {
   }
 }
 
-class _BeforeAfterPreview extends StatelessWidget {
+class _StudioPreview extends StatelessWidget {
   final Uint8List sourceBytes;
   final Uint8List? aiEnhancedBytes;
-  final StudioFoodGradeConfig grade;
+  final StudioAspectRatio aspectRatio;
   final double splitFraction;
   final String beforeLabel;
   final String afterLabel;
   final ValueChanged<double> onSplitChanged;
 
-  const _BeforeAfterPreview({
+  const _StudioPreview({
     required this.sourceBytes,
     required this.aiEnhancedBytes,
-    required this.grade,
+    required this.aspectRatio,
     required this.splitFraction,
     required this.beforeLabel,
     required this.afterLabel,
@@ -466,109 +527,108 @@ class _BeforeAfterPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        const height = 290.0;
-        final dividerX = (width * splitFraction).clamp(16.0, width - 16.0);
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      height: 280,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
+      ),
+      child: AspectRatio(
+        aspectRatio: aspectRatio.ratio,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final height = constraints.maxHeight;
+            final dividerX =
+                (width * splitFraction).clamp(16.0, (width - 16.0).clamp(16.0, width));
 
-        Widget afterImage = aiEnhancedBytes != null
-            ? Image.memory(aiEnhancedBytes!, fit: BoxFit.cover)
-            : Stack(
-                fit: StackFit.expand,
-                children: [
-                  ColorFiltered(
-                    colorFilter: StudioFoodFilterEngine.buildColorFilter(grade),
-                    child: Image.memory(sourceBytes, fit: BoxFit.cover),
-                  ),
-                  if (grade.vignette > 0.01)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          radius: 0.9,
-                          colors: [
-                            Colors.transparent,
-                            Color.fromRGBO(12, 8, 6, grade.vignette),
+            if (aiEnhancedBytes == null) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.memory(sourceBytes, fit: BoxFit.cover),
+                    Positioned(
+                      right: 10,
+                      top: 10,
+                      child: _LabelBadge(
+                        text: aspectRatio.shortLabel,
+                        highlight: true,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return GestureDetector(
+              onHorizontalDragUpdate: (d) {
+                final next = (d.localPosition.dx / width).clamp(0.05, 0.95);
+                onSplitChanged(next);
+              },
+              onTapDown: (d) {
+                final next = (d.localPosition.dx / width).clamp(0.05, 0.95);
+                onSplitChanged(next);
+              },
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.memory(aiEnhancedBytes!, fit: BoxFit.cover),
+                    ClipRect(
+                      clipper: _LeftSplitClipper(splitFraction),
+                      child: Image.memory(sourceBytes, fit: BoxFit.cover),
+                    ),
+                    Positioned(
+                      left: dividerX - 1.5,
+                      top: 0,
+                      bottom: 0,
+                      child: Container(width: 3, color: Colors.white),
+                    ),
+                    Positioned(
+                      left: dividerX - 16,
+                      top: height / 2 - 16,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Color(0x55000000),
+                              blurRadius: 8,
+                            ),
                           ],
-                          stops: const [0.45, 1.0],
+                        ),
+                        child: const Icon(
+                          Icons.compare_arrows_rounded,
+                          size: 18,
+                          color: Colors.black87,
                         ),
                       ),
                     ),
-                ],
-              );
-
-        return GestureDetector(
-          onHorizontalDragUpdate: (d) {
-            final next =
-                (d.localPosition.dx / width).clamp(0.05, 0.95);
-            onSplitChanged(next);
-          },
-          onTapDown: (d) {
-            final next =
-                (d.localPosition.dx / width).clamp(0.05, 0.95);
-            onSplitChanged(next);
-          },
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(ChefTokens.radiusCard),
-            child: SizedBox(
-              width: width,
-              height: height,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Правый слой: ПОСЛЕ
-                  afterImage,
-                  // Левый слой: ДО (клип по слайдеру)
-                  ClipRect(
-                    clipper: _LeftSplitClipper(splitFraction),
-                    child: Image.memory(sourceBytes, fit: BoxFit.cover),
-                  ),
-                  // Вертикальная линия разделителя
-                  Positioned(
-                    left: dividerX - 1.5,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(width: 3, color: Colors.white),
-                  ),
-                  Positioned(
-                    left: dividerX - 16,
-                    top: height / 2 - 16,
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Color(0x55000000),
-                            blurRadius: 8,
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.compare_arrows_rounded,
-                        size: 18,
-                        color: Colors.black87,
-                      ),
+                    Positioned(
+                      left: 10,
+                      top: 10,
+                      child: _LabelBadge(text: beforeLabel),
                     ),
-                  ),
-                  Positioned(
-                    left: 10,
-                    top: 10,
-                    child: _LabelBadge(text: beforeLabel),
-                  ),
-                  Positioned(
-                    right: 10,
-                    top: 10,
-                    child: _LabelBadge(text: afterLabel, highlight: true),
-                  ),
-                ],
+                    Positioned(
+                      right: 10,
+                      top: 10,
+                      child: _LabelBadge(text: afterLabel, highlight: true),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 }

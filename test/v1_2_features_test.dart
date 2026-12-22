@@ -36,9 +36,9 @@ void main() {
   });
 
   group('v1.2.0 Version, Settings & Locale Auto-Detection', () {
-    test('version constants match 2.0.1 (build 13)', () {
-      expect(UpdateService.currentVersion, '2.0.1');
-      expect(UpdateService.currentBuildNumber, 13);
+    test('version constants match 2.0.2 (build 14)', () {
+      expect(UpdateService.currentVersion, '2.0.2');
+      expect(UpdateService.currentBuildNumber, 14);
     });
 
     test('detectLocaleForLanguageCode maps RU/UK/BE/KK -> ru and others -> en', () {

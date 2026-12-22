@@ -3,6 +3,71 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
+/// Сцена/стиль для генеративной ИИ-фото студии (FLUX / Gemini Image).
+enum StudioPhotoStyle {
+  restaurant,
+  whiteTtk,
+  darkInstagram;
+
+  String get apiValue => switch (this) {
+        StudioPhotoStyle.restaurant => 'restaurant',
+        StudioPhotoStyle.whiteTtk => 'white_ttk',
+        StudioPhotoStyle.darkInstagram => 'dark_instagram',
+      };
+
+  String get iconLabel => switch (this) {
+        StudioPhotoStyle.restaurant => '🍽',
+        StudioPhotoStyle.whiteTtk => '📄',
+        StudioPhotoStyle.darkInstagram => '🔥',
+      };
+
+  String label({required bool isEn}) => switch (this) {
+        StudioPhotoStyle.restaurant => isEn ? 'Restaurant' : 'Ресторан',
+        StudioPhotoStyle.whiteTtk => isEn ? 'White TTK' : 'Белый фон ТТК',
+        StudioPhotoStyle.darkInstagram => 'Instagram',
+      };
+
+  String subtitle({required bool isEn}) => switch (this) {
+        StudioPhotoStyle.restaurant =>
+          isEn ? 'Warm wooden table & soft light' : 'Стол ресторана и мягкий свет',
+        StudioPhotoStyle.whiteTtk =>
+          isEn ? 'Clean pure white catalog background' : 'Чистый белый фон для техкарты',
+        StudioPhotoStyle.darkInstagram =>
+          isEn ? 'Moody dark editorial look' : 'Драматичный тёмный стиль',
+      };
+}
+
+/// Соотношение сторон выходного студийного фото.
+enum StudioAspectRatio {
+  square1x1,
+  portrait4x5,
+  stories9x16,
+  landscape16x9;
+
+  String get apiValue => switch (this) {
+        StudioAspectRatio.square1x1 => '1:1',
+        StudioAspectRatio.portrait4x5 => '4:5',
+        StudioAspectRatio.stories9x16 => '9:16',
+        StudioAspectRatio.landscape16x9 => '16:9',
+      };
+
+  String get shortLabel => apiValue;
+
+  double get ratio => switch (this) {
+        StudioAspectRatio.square1x1 => 1.0,
+        StudioAspectRatio.portrait4x5 => 4.0 / 5.0,
+        StudioAspectRatio.stories9x16 => 9.0 / 16.0,
+        StudioAspectRatio.landscape16x9 => 16.0 / 9.0,
+      };
+
+  String label({required bool isEn}) => switch (this) {
+        StudioAspectRatio.square1x1 => isEn ? '1:1 · TTK' : '1:1 · ТТК',
+        StudioAspectRatio.portrait4x5 => isEn ? '4:5 · Post' : '4:5 · Пост',
+        StudioAspectRatio.stories9x16 => '9:16 · Stories',
+        StudioAspectRatio.landscape16x9 => isEn ? '16:9 · Wide' : '16:9 · Гориз.',
+      };
+}
+
 /// Конфигурация студийной цветокоррекции фото блюда (До / После).
 class StudioFoodGradeConfig {
   final String id;
@@ -190,5 +255,62 @@ abstract final class StudioFoodFilterEngine {
 
     if (byteData == null) return sourceBytes;
     return byteData.buffer.asUint8List();
+  }
+
+  /// Уменьшить референс-фото так, чтобы и ширина, и высота были `<= maxDimension`
+  /// (обязательное требование Cloudflare Workers AI FLUX.2 Klein 4B: <= 512x512).
+  static Future<({Uint8List bytes, String mimeType})> resizeForReferenceImage(
+    Uint8List sourceBytes, {
+    String fallbackMimeType = 'image/jpeg',
+    int maxDimension = 512,
+  }) async {
+    try {
+      final codec = await ui.instantiateImageCodec(sourceBytes);
+      final frame = await codec.getNextFrame();
+      final image = frame.image;
+      final origW = image.width;
+      final origH = image.height;
+
+      if (origW <= maxDimension && origH <= maxDimension) {
+        image.dispose();
+        codec.dispose();
+        return (bytes: sourceBytes, mimeType: fallbackMimeType);
+      }
+
+      final scale = maxDimension / (origW > origH ? origW : origH);
+      final targetW = (origW * scale).round().clamp(1, maxDimension);
+      final targetH = (origH * scale).round().clamp(1, maxDimension);
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(
+        recorder,
+        Rect.fromLTWH(0, 0, targetW.toDouble(), targetH.toDouble()),
+      );
+      final paint = Paint()
+        ..isAntiAlias = true
+        ..filterQuality = FilterQuality.high;
+      canvas.drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, origW.toDouble(), origH.toDouble()),
+        Rect.fromLTWH(0, 0, targetW.toDouble(), targetH.toDouble()),
+        paint,
+      );
+
+      final picture = recorder.endRecording();
+      final outImage = await picture.toImage(targetW, targetH);
+      final byteData =
+          await outImage.toByteData(format: ui.ImageByteFormat.png);
+
+      image.dispose();
+      outImage.dispose();
+      codec.dispose();
+
+      if (byteData == null) {
+        return (bytes: sourceBytes, mimeType: fallbackMimeType);
+      }
+      return (bytes: byteData.buffer.asUint8List(), mimeType: 'image/png');
+    } catch (_) {
+      return (bytes: sourceBytes, mimeType: fallbackMimeType);
+    }
   }
 }

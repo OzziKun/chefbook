@@ -217,6 +217,7 @@ class HandsFreeCookService {
       return (answer: localMatch, usedAi: false);
     }
 
+    String? aiError;
     if (settings.hasEffectiveAiAccess) {
       final aiRes = await _aiService.askChefDuringCooking(
         recipe: recipe,
@@ -228,6 +229,7 @@ class HandsFreeCookService {
       if (aiRes.answer != null && aiRes.answer!.trim().isNotEmpty) {
         return (answer: aiRes.answer!.trim(), usedAi: true);
       }
+      aiError = aiRes.error?.trim();
     }
 
     if (localMatch != null) {
@@ -255,10 +257,17 @@ class HandsFreeCookService {
       );
     }
 
+    final errDetail = (aiError != null && aiError.isNotEmpty)
+        ? (aiError.length > 120 ? '${aiError.substring(0, 117)}...' : aiError)
+        : null;
     return (
       answer: isEn
-          ? 'Could not reach AI Chef right now. Current step: $stepHint'
-          : 'Сейчас нет связи с ИИ-шефом. Текущий шаг: $stepHint',
+          ? (errDetail != null
+              ? 'Could not reach AI Chef ($errDetail). Current step: $stepHint'
+              : 'Could not reach AI Chef right now. Current step: $stepHint')
+          : (errDetail != null
+              ? 'Нет связи с ИИ-шефом ($errDetail). Текущий шаг: $stepHint'
+              : 'Сейчас нет связи с ИИ-шефом. Текущий шаг: $stepHint'),
       usedAi: false,
     );
   }

@@ -2,12 +2,13 @@
  * ChefBook Recipe Search & CORS Proxy (Cloudflare Worker)
  *
  * Endpoints:
- *   GET  /health             -> { ok: true, service: "chefbook-search-proxy", version: "2.0.1" }
+ *   GET  /health             -> { ok: true, service: "chefbook-search-proxy", version: "2.0.2" }
  *   GET  /search?q=...&limit= -> Live Russian recipe search (1000.menu) as clean JSON
  *   GET  /photos?q=...&limit= -> Hybrid dish photo search
  *   GET  /social?url=...     -> TikTok / YouTube Shorts / Instagram Reels metadata extraction
  *   GET  /fetch?url=...      -> Safe CORS HTML fetch proxy for ChefBook RecipeImporterService
- *   POST /ai/gemini          -> Built-in trial AI proxy (forwards using env.GEMINI_API_KEY)
+ *   POST /ai/gemini          -> Built-in trial AI proxy (forwards using env.GEMINI_API_KEY, 503/429 fallback)
+ *   POST /ai/photo-studio    -> Free AI Food Photo Studio via Cloudflare Workers AI (FLUX.2 Klein 4B)
  */
 
 const CORS_HEADERS = {
@@ -720,6 +721,58 @@ async function handleSocial(url) {
   );
 }
 
+const STUDIO_ASPECT_DIMENSIONS = {
+  '1:1': { width: 1024, height: 1024 },
+  '4:5': { width: 896, height: 1120 },
+  '9:16': { width: 704, height: 1280 },
+  '16:9': { width: 1280, height: 704 },
+};
+
+const STUDIO_STYLE_PROMPTS = {
+  restaurant:
+    'Professional restaurant food photography. Place the exact dish and plate from image 0 on a warm refined wooden restaurant table with subtle linen napkin, soft natural window lighting, shallow depth of field bokeh, appetizing crisp textures. Preserve the exact same food, ingredients, and plating from image 0 without replacing the dish.',
+  white_ttk:
+    'Clean commercial culinary catalog studio photo for a recipe technical card (TTK). Place the exact dish and plate from image 0 centered on a pure crisp solid white surface (#FFFFFF) with soft even studio lighting and a gentle natural contact shadow under the plate. Minimal pure white background with no props, preserving the exact same food and plating from image 0.',
+  dark_instagram:
+    'Editorial dark moody Instagram food photography. Place the exact dish and plate from image 0 on a textured dark slate and dark wood surface with dramatic directional studio lighting, appetizing highlights, rich contrast, shallow depth of field. Preserve the exact same food and plating from image 0.',
+};
+
+function checkClientGate(request, env) {
+  const requiredClientKey =
+    env && typeof env.CHEFBOOK_CLIENT_KEY === 'string'
+      ? env.CHEFBOOK_CLIENT_KEY.trim()
+      : '';
+  if (!requiredClientKey) return null;
+  const provided = (request.headers.get('X-ChefBook-Client') || '').trim();
+  if (provided !== requiredClientKey) {
+    return jsonResponse(
+      { error: 'Client outdated. Please update ChefBook.' },
+      403
+    );
+  }
+  return null;
+}
+
+function uint8ToBase64(bytes) {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(base64Str) {
+  const clean = base64Str.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 async function handleAiGemini(request, env) {
   const apiKey = env && typeof env.GEMINI_API_KEY === 'string'
     ? env.GEMINI_API_KEY.trim()
@@ -731,19 +784,8 @@ async function handleAiGemini(request, env) {
     );
   }
 
-  const requiredClientKey =
-    env && typeof env.CHEFBOOK_CLIENT_KEY === 'string'
-      ? env.CHEFBOOK_CLIENT_KEY.trim()
-      : '';
-  if (requiredClientKey) {
-    const provided = (request.headers.get('X-ChefBook-Client') || '').trim();
-    if (provided !== requiredClientKey) {
-      return jsonResponse(
-        { error: 'Client outdated. Please update ChefBook.' },
-        403
-      );
-    }
-  }
+  const gateErr = checkClientGate(request, env);
+  if (gateErr) return gateErr;
 
   const contentLength = parseInt(request.headers.get('Content-Length') || '0', 10);
   if (Number.isFinite(contentLength) && contentLength > MAX_AI_BODY_BYTES) {
@@ -788,24 +830,172 @@ async function handleAiGemini(request, env) {
     payload.generationConfig = genCfg;
   }
 
-  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const upstreamResp = await fetch(upstreamUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
+  const payloadJson = JSON.stringify(payload);
+  let usedModel = model;
+  let upstreamResp = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: payloadJson,
+    }
+  );
+
+  // Automatic fallback for transient 503/429 high-demand spikes on gemini-3.5-flash-lite
+  if (
+    model === 'gemini-3.5-flash-lite' &&
+    (upstreamResp.status === 503 || upstreamResp.status === 429)
+  ) {
+    usedModel = 'gemini-3.1-flash-lite';
+    upstreamResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${usedModel}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: payloadJson,
+      }
+    );
+  }
+
   const respText = await upstreamResp.text();
   return new Response(respText, {
     status: upstreamResp.status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
+      'X-ChefBook-Model-Used': usedModel,
       ...CORS_HEADERS,
       'Cache-Control': 'no-store',
     },
   });
+}
+
+async function handleAiPhotoStudio(request, env) {
+  const gateErr = checkClientGate(request, env);
+  if (gateErr) return gateErr;
+
+  const contentLength = parseInt(request.headers.get('Content-Length') || '0', 10);
+  if (Number.isFinite(contentLength) && contentLength > MAX_AI_BODY_BYTES) {
+    return jsonResponse({ error: 'Request payload too large (max 8 MB)' }, 413);
+  }
+
+  const rawText = await request.text();
+  if (new TextEncoder().encode(rawText).byteLength > MAX_AI_BODY_BYTES) {
+    return jsonResponse({ error: 'Request payload too large (max 8 MB)' }, 413);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const rawBase64 =
+    typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+  if (!rawBase64) {
+    return jsonResponse({ error: 'Missing imageBase64' }, 400);
+  }
+
+  const styleRaw =
+    typeof body?.style === 'string' ? body.style.trim() : 'restaurant';
+  const style = Object.prototype.hasOwnProperty.call(STUDIO_STYLE_PROMPTS, styleRaw)
+    ? styleRaw
+    : 'restaurant';
+
+  const ratioRaw =
+    typeof body?.aspectRatio === 'string' ? body.aspectRatio.trim() : '4:5';
+  const aspectRatio = Object.prototype.hasOwnProperty.call(
+    STUDIO_ASPECT_DIMENSIONS,
+    ratioRaw
+  )
+    ? ratioRaw
+    : '4:5';
+  const { width, height } = STUDIO_ASPECT_DIMENSIONS[aspectRatio];
+  const prompt = STUDIO_STYLE_PROMPTS[style];
+
+  if (!env || !env.AI) {
+    return jsonResponse(
+      {
+        error:
+          'FLUX Photo Studio is not connected yet. Add Workers AI binding named "AI" in Cloudflare Worker settings.',
+        code: 'PHOTO_STUDIO_UNCONFIGURED',
+      },
+      503
+    );
+  }
+
+  const rawMime =
+    typeof body?.mimeType === 'string' ? body.mimeType.split(';')[0].trim() : '';
+  const cleanMime =
+    rawMime === 'image/png' || rawMime === 'image/webp' || rawMime === 'image/jpeg'
+      ? rawMime
+      : 'image/jpeg';
+  const extName =
+    cleanMime === 'image/png'
+      ? 'dish.png'
+      : cleanMime === 'image/webp'
+        ? 'dish.webp'
+        : 'dish.jpg';
+
+  let imageBytes;
+  try {
+    imageBytes = base64ToUint8(rawBase64);
+  } catch {
+    return jsonResponse({ error: 'Invalid imageBase64 encoding' }, 400);
+  }
+
+  const form = new FormData();
+  form.append('prompt', prompt);
+  form.append('width', String(width));
+  form.append('height', String(height));
+  form.append('input_image_0', new Blob([imageBytes], { type: cleanMime }), extName);
+  const formResponse = new Response(form);
+
+  const aiResp = await env.AI.run('@cf/black-forest-labs/flux-2-klein-4b', {
+    multipart: {
+      body: formResponse.body,
+      contentType: formResponse.headers.get('content-type'),
+    },
+  });
+
+  let outBase64 = '';
+  if (aiResp && typeof aiResp.image === 'string') {
+    outBase64 = aiResp.image.replace(/^data:[^;]+;base64,/i, '').trim();
+  } else if (aiResp instanceof Uint8Array) {
+    outBase64 = uint8ToBase64(aiResp);
+  } else if (aiResp instanceof ArrayBuffer) {
+    outBase64 = uint8ToBase64(new Uint8Array(aiResp));
+  } else if (aiResp && typeof aiResp.getReader === 'function') {
+    const ab = await new Response(aiResp).arrayBuffer();
+    outBase64 = uint8ToBase64(new Uint8Array(ab));
+  }
+
+  if (!outBase64) {
+    return jsonResponse(
+      { error: 'Workers AI returned an empty image response' },
+      502
+    );
+  }
+
+  return jsonResponse(
+    {
+      imageBase64: outBase64,
+      mimeType: 'image/jpeg',
+      model: 'flux-2-klein-4b',
+      style,
+      aspectRatio,
+      width,
+      height,
+    },
+    200,
+    { 'Cache-Control': 'no-store' }
+  );
 }
 
 export default {
@@ -819,6 +1009,9 @@ export default {
       if (request.method === 'POST' && url.pathname === '/ai/gemini') {
         return await handleAiGemini(request, env);
       }
+      if (request.method === 'POST' && url.pathname === '/ai/photo-studio') {
+        return await handleAiPhotoStudio(request, env);
+      }
       if (request.method !== 'GET') {
         return jsonResponse({ error: 'Method not allowed' }, 405);
       }
@@ -827,8 +1020,9 @@ export default {
         return jsonResponse({
           ok: true,
           service: 'chefbook-search-proxy',
-          version: '2.0.1',
+          version: '2.0.2',
           aiProxyConfigured: Boolean(env && env.GEMINI_API_KEY),
+          fluxStudioConfigured: Boolean(env && env.AI),
           endpoints: [
             '/health',
             '/search?q=голубцы',
@@ -836,6 +1030,7 @@ export default {
             '/social?url=...',
             '/fetch?url=...',
             '/ai/gemini (POST)',
+            '/ai/photo-studio (POST)',
           ],
         });
       }

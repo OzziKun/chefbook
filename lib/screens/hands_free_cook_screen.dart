@@ -95,9 +95,9 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
       if (!mounted) return;
       if (!speaking && _isSpeakingPause) {
         _restartMicTimer?.cancel();
-        _isSpeakingPause = false;
+        setState(() => _isSpeakingPause = false);
         if (_micEnabled && !_isFinished) {
-          _scheduleMicRestart(delayMs: 250);
+          _scheduleMicRestart(delayMs: 450);
         }
       }
     });
@@ -202,25 +202,51 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
     await _adapter.startSpeech(localeId: _ttsLocale(s));
   }
 
+  Future<void> _interruptAndListen(AppStrings s) async {
+    HapticFeedback.selectionClick();
+    _restartMicTimer?.cancel();
+    await _adapter.stopSpeaking();
+    if (!mounted) return;
+    setState(() {
+      _isSpeakingPause = false;
+      _liveTranscript = '';
+      _lastCommandFeedback = s.isEn
+          ? '👂 Listening for your command...'
+          : '👂 Слушаю команду...';
+    });
+    if (!_micEnabled) {
+      await _toggleMic(s);
+    } else if (!_isFinished && !_isListening) {
+      await _adapter.startSpeech(localeId: _ttsLocale(s));
+    }
+  }
+
   Future<void> _speakText(String text, AppStrings s) async {
     if (!_ttsEnabled || text.trim().isEmpty) return;
     _restartMicTimer?.cancel();
-    _isSpeakingPause = true;
+    setState(() {
+      _isSpeakingPause = true;
+      _liveTranscript = '';
+    });
     if (_micEnabled) {
-      await _adapter.stopSpeech();
+      // cancelSpeech discards buffered audio so Android won't emit late onResults echo
+      await _adapter.cancelSpeech();
     }
     await _adapter.speak(text, localeId: _ttsLocale(s));
-    final approxMs = (text.length * 75).clamp(1500, 12000);
+    final approxMs = (text.length * 110).clamp(3000, 45000);
     _restartMicTimer = Timer(Duration(milliseconds: approxMs), () {
-      _isSpeakingPause = false;
-      if (mounted && _micEnabled && !_isFinished && !_isListening) {
+      if (!mounted) return;
+      if (_isSpeakingPause) {
+        setState(() => _isSpeakingPause = false);
+      }
+      if (_micEnabled && !_isFinished && !_isListening) {
         unawaited(_adapter.startSpeech(localeId: _ttsLocale(s)));
       }
     });
   }
 
   void _onTranscript(VoiceTranscriptEvent event) {
-    if (!mounted) return;
+    if (!mounted || _isSpeakingPause) return;
     setState(() => _liveTranscript = event.text);
     if (!event.isFinal) return;
     final cmd = HandsFreeCommandParser.parse(event.text);
@@ -421,8 +447,15 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
                 ? (s.isEn ? 'Mute voice' : 'Выключить озвучку')
                 : (s.isEn ? 'Enable voice' : 'Включить озвучку'),
             onPressed: () {
-              setState(() => _ttsEnabled = !_ttsEnabled);
-              if (!_ttsEnabled) unawaited(_adapter.stopSpeaking());
+              final next = !_ttsEnabled;
+              if (!next) {
+                _restartMicTimer?.cancel();
+                unawaited(_adapter.stopSpeaking());
+              }
+              setState(() {
+                _ttsEnabled = next;
+                if (!next) _isSpeakingPause = false;
+              });
             },
             icon: Icon(
               _ttsEnabled
@@ -529,6 +562,24 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
               Icon(Icons.graphic_eq_rounded, color: cs.primary, size: 22),
           ],
         ),
+        if (_isSpeakingPause) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton.tonalIcon(
+              key: const Key('hands_free_interrupt_btn'),
+              onPressed: () => _interruptAndListen(s),
+              icon: const Icon(Icons.record_voice_over_rounded, size: 20),
+              label: Text(
+                s.isEn
+                    ? '🔊 Speaking… Tap to interrupt'
+                    : '🔊 Говорю… Нажмите, чтобы перебить',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
         if (_lastCommandFeedback != null || _liveTranscript.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
@@ -697,11 +748,18 @@ class _HandsFreeCookScreenState extends State<HandsFreeCookScreen> {
               width: 68,
               child: FilledButton.tonal(
                 key: const Key('cook_repeat_step_btn'),
-                onPressed: () => _readCurrentStep(s),
+                onPressed: () => _isSpeakingPause
+                    ? _interruptAndListen(s)
+                    : _readCurrentStep(s),
                 style: FilledButton.styleFrom(
                   padding: EdgeInsets.zero,
                 ),
-                child: const Icon(Icons.volume_up_rounded, size: 28),
+                child: Icon(
+                  _isSpeakingPause
+                      ? Icons.stop_rounded
+                      : Icons.volume_up_rounded,
+                  size: 28,
+                ),
               ),
             ),
             const SizedBox(width: 8),

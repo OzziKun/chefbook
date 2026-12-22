@@ -43,6 +43,8 @@ class MainActivity : FlutterActivity() {
     private var ttsReady: Boolean = false
     private var pendingTtsText: String? = null
     private var pendingTtsLocale: String = "ru-RU"
+    private var currentTtsUtteranceId: String? = null
+    private var ttsUtteranceSeq: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,7 +115,9 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "stopSpeaking" -> {
+                        currentTtsUtteranceId = null
                         tts?.stop()
+                        voiceChannel?.invokeMethod("onTtsState", false)
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -145,6 +149,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         stopSpeechRecognition(cancel = true)
         cancelAudioRecording()
+        currentTtsUtteranceId = null
         tts?.stop()
         tts?.shutdown()
         tts = null
@@ -164,27 +169,38 @@ class MainActivity : FlutterActivity() {
                 if (ttsReady) {
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
-                            runOnUiThread {
-                                voiceChannel?.invokeMethod("onTtsState", true)
+                            if (utteranceId == currentTtsUtteranceId) {
+                                runOnUiThread {
+                                    voiceChannel?.invokeMethod("onTtsState", true)
+                                }
                             }
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            runOnUiThread {
-                                voiceChannel?.invokeMethod("onTtsState", false)
+                            if (utteranceId == currentTtsUtteranceId) {
+                                currentTtsUtteranceId = null
+                                runOnUiThread {
+                                    voiceChannel?.invokeMethod("onTtsState", false)
+                                }
                             }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            runOnUiThread {
-                                voiceChannel?.invokeMethod("onTtsState", false)
+                            if (utteranceId == currentTtsUtteranceId) {
+                                currentTtsUtteranceId = null
+                                runOnUiThread {
+                                    voiceChannel?.invokeMethod("onTtsState", false)
+                                }
                             }
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            runOnUiThread {
-                                voiceChannel?.invokeMethod("onTtsState", false)
+                            if (utteranceId == currentTtsUtteranceId) {
+                                currentTtsUtteranceId = null
+                                runOnUiThread {
+                                    voiceChannel?.invokeMethod("onTtsState", false)
+                                }
                             }
                         }
                     })
@@ -205,7 +221,9 @@ class MainActivity : FlutterActivity() {
         try {
             existing.language = Locale.forLanguageTag(localeId)
         } catch (_: Exception) {}
-        existing.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chefbook_tts")
+        val utteranceId = "chefbook_tts_${++ttsUtteranceSeq}"
+        currentTtsUtteranceId = utteranceId
+        existing.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
     // ==================== VOICE: PERMISSIONS, STT & AUDIO ====================

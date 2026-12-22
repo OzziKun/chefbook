@@ -62,12 +62,15 @@ class AiCreditsBadge extends StatelessWidget {
             children: [
               Icon(Icons.auto_awesome_rounded, size: 13, color: cs.primary),
               const SizedBox(width: 5),
-              Text(
-                text,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSecondaryContainer,
-                    ),
+              Flexible(
+                child: Text(
+                  text,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSecondaryContainer,
+                      ),
+                ),
               ),
             ],
           ),

@@ -22,8 +22,8 @@ class UpdateCheckResult {
 
 /// Сервис проверки обновлений ChefBook из Google Drive (version.json)
 class UpdateService {
-  static const String currentVersion = '2.0.1';
-  static const int currentBuildNumber = 13;
+  static const String currentVersion = '2.0.2';
+  static const int currentBuildNumber = 14;
   static const String defaultManifestUrl =
       'https://drive.google.com/uc?export=download&id=1iqD9yt1YIdxGAKb3y0F36xBXM_F3HT6f';
   static const String defaultDriveFolderUrl =
