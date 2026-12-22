@@ -120,7 +120,7 @@ class AppSettings {
       'https://chefbook-search-proxy.ozzi181.workers.dev';
   static const int defaultFreeAiCredits = 5;
   static const String builtInAiClientTag = 'chefbook-v2-beta';
-  static const String builtInAiAppVersion = '2.0.1';
+  static const String builtInAiAppVersion = '2.0.2';
 
   final AppThemeMode themeMode;
   final String localeCode; // 'ru' | 'en'
