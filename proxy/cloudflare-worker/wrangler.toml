@@ -1,6 +1,7 @@
 name = "chefbook-search-proxy"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+keep_vars = true
 
 [ai]
 binding = "AI"
