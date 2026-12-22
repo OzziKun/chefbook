@@ -31,8 +31,12 @@
   `185835726894-ufnm2i1459vl8jkg00u8ogf9nvcscrfn.apps.googleusercontent.com`
 
 ## Pending Next Steps
-- **Cloudflare Worker v2.0.2 + FLUX binding:** User needs to paste updated `proxy/cloudflare-worker/worker.js` into `chefbook-search-proxy`, add **Workers AI** binding with variable name `AI` (**Settings → Bindings → + Add → Workers AI → AI**), deploy, and confirm `/health` returns `"version": "2.0.2"` and `"fluxStudioConfigured": true`.
-- **v2.1.0 Ideas collected:** Shopping List **"My Purchases" + Receipt Photo Scanner** (auto-price per kg/l/pcs + auto-create missing products with AI macros in product DB → auto recipe foodcost) and optional **DeepSeek / Qwen / Custom OpenAI-compatible** providers in Settings.
+- **Testing status:** `v2.0.2` + FLUX Photo Studio is live (user verified FLUX on a sample photo and is running a ~2-day field test). Note: ensure `GEMINI_API_KEY` secret is present on `chefbook-search-proxy` so `/health` shows both `"aiProxyConfigured": true` and `"fluxStudioConfigured": true`.
+- **v2.1.0 Backlog:**
+  - **AI Photo Studio — support attached `photoUrl` covers:** When `photoBase64` is absent, load remote `photoUrl` images into memory (via Worker `/fetch?url=...` on Web to bypass CORS) inside `FoodPhotoStudioSheet` and `recipe_editor_screen.dart`; optionally add a quick-access "Enhance photo" button directly on the recipe cover.
+  - **White-label AI UX & error copy:** Never expose underlying AI model/provider names (`Gemini`, `FLUX`, `Workers AI`) in user-facing limit/error messages — use neutral ChefBook AI copy (e.g., fix messages that currently mention Gemini not configured / FLUX limits).
+  - **Shopping List "My Purchases" + Receipt Photo Scanner:** auto-price per kg/l/pcs + auto-create missing products with AI macros in product DB → auto recipe foodcost.
+- **Commercial / Monetization Cleanup:** Remove fine-grained BYOK / API-key / AI provider settings in production so users cannot bypass limits for free — clean Free (limited) vs Paid Pro (full ChefBook AI bonuses) model.
 - **v2.5+ Chef OS Pro & B2B Teams (see `docs/roadmap/CHEFBOOK_MASTER_VISION.md`).**
 - **Google Play Store Prep:** `/privacy/` page, Play build flag disabling in-app APK updater, `.aab` build, Play App Signing SHA-1, OAuth Production verification, 14-day closed test.
 
